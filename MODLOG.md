@@ -853,3 +853,15 @@ files (default.xex, the three exported files, the archives) are picked by the la
   before the hero's pose and the camera (they froze till the climb ended, and his climb was undrawn). The phase is
   only read off Cur when there is one; each bot's pose and mind run in try/catch (logged every 5 s at most) so a
   hostile man can never stop the frame again.
+
+## GMod maps: see-through water
+- The water was opaque navy: the map's material names are upper case ("NATURE/WATER_CANALS03"), so `contains("water")`
+  missed them and the water got its dark `$fogcolor` with no alpha; and GlbScene draws BLEND as a cutout at 0.5 anyway.
+- Now water is found by its shader (Water) or its name in any case. Its picture: the map's own `$basetexture`, else its
+  ripples made from its `$normalmap` (lit from above, grey; `ripples()` in native/bsp), else none. Its material:
+  BLEND, alpha 0.5-0.55, tinted by its fog colour lifted toward a clear blue-green, `"extras":{"water":true}`.
+- GlbScene gives such materials `Hidden/Delirium/Water` (Resources/DeliriumWater.shader): alpha-blended, no depth
+  write, both faces, the picture sliding two ways (the map's UVs and world XZ) so it moves, more opaque at a grazing
+  look, fogged.
+- Checked with `convert` on gm_construct_halloween (ripples from its normal map), gm_bigcity_dusk (no picture: tint)
+  and Natural Disaster Survival (rbx/water's own texture).

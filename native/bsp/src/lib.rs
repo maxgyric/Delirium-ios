@@ -32,6 +32,35 @@ pub struct Tex {
     pub mode: u8,
     pub tint: [f32; 3], // the material's $color
     pub two_sided: bool, // $nocull
+    pub water: bool, // a water surface (its own picture, or one made from its ripples' normal map)
+}
+
+/// Is this material water? Its shader (Water, LightmappedGeneric with water's fog) or its name ("NATURE/WATER_...")
+pub fn is_water(name: &str, shader: Option<&str>) -> bool {
+    let n = name.to_ascii_lowercase();
+    shader.map(|s| s.contains("water")).unwrap_or(false) || (n.contains("water") && !n.contains("waterfall"))
+}
+
+/// A water's ripples as a picture: its normal map lit from above (white, light and dark where the waves tilt), drawn
+/// tinted and see-through by the sandbox's water shader
+fn ripples(w: usize, h: usize, normal_rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(w * h * 4);
+    for px in normal_rgba.chunks_exact(4) {
+        let nx = px[0] as f32 / 127.5 - 1.0;
+        let ny = px[1] as f32 / 127.5 - 1.0;
+        let s = (0.74 + 1.1 * (nx * 0.6 + ny * 0.8)).clamp(0.3, 1.0);
+        let v = (s * 255.0) as u8;
+        out.extend_from_slice(&[v, v, v, 255]);
+    }
+    out
+}
+
+/// Water's tint: its colour under the surface (dark: "$fogcolor") lifted toward a clear blue-green, times its $color
+fn water_tint(fog: [f32; 3], tint: [f32; 3]) -> [f32; 3] {
+    let clear = [0.55, 0.72, 0.78];
+    let mut c = [0.0; 3];
+    for i in 0..3 { c[i] = ((fog[i] * 0.45 + clear[i] * 0.55) * tint[i]).clamp(0.05, 1.0); }
+    c
 }
 
 pub fn to_glb(map: &Map, tex: &std::collections::HashMap<usize, Tex>) -> Vec<u8> {
@@ -76,8 +105,9 @@ pub fn to_glb(map: &Map, tex: &std::collections::HashMap<usize, Tex>) -> Vec<u8>
         if b.pos.is_empty() { continue; }
         let m = &map.materials.get(k);
         let name = m.map(|m| m.name.clone()).unwrap_or_else(|| format!("material{k}"));
-        let water = name.contains("water") && !name.contains("waterfall");
-        let glass = name.contains("glass") || name.contains("window");
+        let water = tex.get(&key).or_else(|| tex.get(&k)).map(|t| t.water).unwrap_or(false) || is_water(&name, None);
+        let lname = name.to_ascii_lowercase();
+        let glass = lname.contains("glass") || lname.contains("window");
         let (w, h) = m.map(|m| (m.width as f32, m.height as f32)).unwrap_or((64.0, 64.0));
         let n = b.pos.len();
         let mut lo = [f32::MAX; 3];
@@ -131,19 +161,35 @@ pub fn to_glb(map: &Map, tex: &std::collections::HashMap<usize, Tex>) -> Vec<u8>
                     textures.len() - 1
                 }
             };
-            let alpha = if water && t.mode == 0 { 0.6 } else { 1.0 };
-            let mode = match (t.mode, alpha < 1.0) { (2, _) | (_, true) => r#","alphaMode":"BLEND""#, (1, _) => r#","alphaMode":"MASK","alphaCutoff":0.5"#, _ => "" };
+            if water {
+                // see-through, tinted by the water's own colour under its surface, its ripples moving (the sandbox's
+                // water shader: "extras":{"water":true})
+                let tint = water_tint(c, t.tint);
+                materials.push(format!(
+                    r#"{{"name":{},"pbrMetallicRoughness":{{"baseColorTexture":{{"index":{ti}}},"baseColorFactor":[{},{},{},0.55],"metallicFactor":0,"roughnessFactor":0.1}},"alphaMode":"BLEND","doubleSided":true,"extras":{{"water":true}}}}"#,
+                    json(&name), tint[0], tint[1], tint[2]
+                ));
+            } else {
+            let mode = match t.mode { 2 => r#","alphaMode":"BLEND""#, 1 => r#","alphaMode":"MASK","alphaCutoff":0.5"#, _ => "" };
             materials.push(format!(
-                r#"{{"name":{},"pbrMetallicRoughness":{{"baseColorTexture":{{"index":{ti}}},"baseColorFactor":[{},{},{},{alpha}],"metallicFactor":0,"roughnessFactor":0.9}}{mode}{}{lm_extra}}}"#,
+                r#"{{"name":{},"pbrMetallicRoughness":{{"baseColorTexture":{{"index":{ti}}},"baseColorFactor":[{},{},{},1.0],"metallicFactor":0,"roughnessFactor":0.9}}{mode}{}{lm_extra}}}"#,
                 json(&name), t.tint[0], t.tint[1], t.tint[2], if t.two_sided { r#","doubleSided":true"# } else { "" }
             ));
+            }
         } else {
-            let alpha = if water { 0.6 } else if glass { 0.35 } else { 1.0 };
-            let c = if water { [c[0] * 0.6, c[1] * 0.8, c[2].max(0.3)] } else { c };
+            if water {
+                let tint = water_tint(c, [1.0; 3]);
+                materials.push(format!(
+                    r#"{{"name":{},"pbrMetallicRoughness":{{"baseColorFactor":[{},{},{},0.5],"metallicFactor":0,"roughnessFactor":0.1}},"alphaMode":"BLEND","doubleSided":true,"extras":{{"water":true}}}}"#,
+                    json(&name), tint[0], tint[1], tint[2]
+                ));
+            } else {
+            let alpha = if glass { 0.35 } else { 1.0 };
             materials.push(format!(
                 r#"{{"name":{},"pbrMetallicRoughness":{{"baseColorFactor":[{},{},{},{alpha}],"metallicFactor":0,"roughnessFactor":0.9}}{}{lm_extra}}}"#,
                 json(&name), c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0), if alpha < 1.0 { r#","alphaMode":"BLEND""# } else { "" }
             ));
+            }
         }
         let mesh_name = if sky3d { format!("{name} [sky3d] [nocollide]") } else if water || nocollide { format!("{name} [nocollide]") } else { name.clone() };
         // (an entity's own: the sandbox moves it, shows it, hides it as the map says)
@@ -340,21 +386,31 @@ pub fn convert(bsp_path: &str, glb_path: &str, roots: &[std::path::PathBuf], max
         let k = key & MAT_MASK;
         let Some(m) = map.materials.get(k) else { continue };
         let vmt = content.material(&m.name);
-        // water: its colour under the surface (it has no picture of its own)
-        if let Some(f) = vmt.as_ref().filter(|v| v.shader.contains("water")).and_then(|v| v.fog) { water.push((k, f)); }
+        let is_water = is_water(&m.name, vmt.as_ref().map(|v| v.shader.as_str()));
+        // water: its colour under the surface
+        if let Some(f) = vmt.as_ref().filter(|_| is_water).and_then(|v| v.fog) { water.push((k, f)); }
         let base = vmt.as_ref().and_then(|v| v.base.clone()).unwrap_or_else(|| m.name.clone());
         let base = base.replace('\\', "/").to_ascii_lowercase();
-        let pic = done.entry(base.clone()).or_insert_with(|| {
+        let mut pic = done.entry(base.clone()).or_insert_with(|| {
             content.find(&format!("materials/{}.vtf", base.trim_end_matches(".vtf"))).and_then(|v| vtf::decode(&v, max_side).ok()).map(|(w, h, rgba)| std::rc::Rc::new(content::png(w, h, &rgba)))
-        });
+        }).clone();
+        // water with no picture of its own: its ripples (its normal map) as one
+        if pic.is_none() && is_water {
+            if let Some(nm) = vmt.as_ref().and_then(|v| v.normal.clone()) {
+                let nm = nm.replace('\\', "/").to_ascii_lowercase();
+                pic = done.entry(format!("{nm} [ripples]")).or_insert_with(|| {
+                    content.find(&format!("materials/{}.vtf", nm.trim_end_matches(".vtf"))).and_then(|v| vtf::decode(&v, max_side.min(512)).ok()).map(|(w, h, rgba)| std::rc::Rc::new(content::png(w, h, &ripples(w, h, &rgba))))
+                }).clone();
+            }
+        }
         match pic {
             Some(png) => {
                 let mode = match &vmt { Some(v) if v.translucent => 2, Some(v) if v.alphatest => 1, _ => 0 };
                 let tint = vmt.as_ref().map(|v| v.tint).unwrap_or([1.0; 3]);
                 let two_sided = vmt.as_ref().map(|v| v.nocull).unwrap_or(false);
-                tex.insert(key, Tex { png: png.clone(), mode, tint, two_sided });
+                tex.insert(key, Tex { png: png.clone(), mode, tint, two_sided, water: is_water });
             }
-            None => if key == k { missing.push(m.name.clone()) },
+            None => if key == k && !is_water { missing.push(m.name.clone()) },
         }
     }
     for (k, c) in water { if let Some(m) = map.materials.get_mut(k) { m.color = c; } }

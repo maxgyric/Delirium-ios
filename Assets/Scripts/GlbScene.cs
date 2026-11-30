@@ -350,11 +350,37 @@ public static class GlbScene
     }
 
     static Material toonBase;
+    static Shader waterShader;
+
+    // A GMod map's water: see-through, its ripples moving (Hidden/Delirium/Water)
+    static Material WaterMaterial(Glb glb, object src, int index, Dictionary<int, Texture2D> textures, Made made)
+    {
+        if (waterShader == null) waterShader = Shader.Find("Hidden/Delirium/Water");
+        if (waterShader == null) return null;
+        var mat = new Material(waterShader) { name = Json.Str(src, "name", "water" + index) };
+        made.Owned.Add(mat);
+        object pbr = Json.Get(src, "pbrMetallicRoughness");
+        float[] c = Json.Nums(pbr, "baseColorFactor");
+        mat.color = c != null && c.Length >= 4 ? new Color(c[0], c[1], c[2], c[3]) : new Color(0.4f, 0.55f, 0.6f, 0.55f);
+        var main = Picture(glb, Json.Int(Json.Get(pbr, "baseColorTexture"), "index"), textures, made);
+        if (main != null)
+        {
+            main.wrapMode = TextureWrapMode.Repeat;
+            mat.mainTexture = main;
+        }
+        made.SeeThrough++;
+        return mat;
+    }
 
     // The sandbox's own material (a shader the build surely has) with the glTF material's base colour and texture.
     static Material MakeMaterial(Glb glb, int index, Material baseMaterial, Dictionary<int, Texture2D> textures, Made made)
     {
         object src = glb.Item("materials", index);
+        if (Json.Flag(Json.Get(src, "extras"), "water"))
+        {
+            var water = WaterMaterial(glb, src, index, textures, made);
+            if (water != null) return water;
+        }
         // an imported VRChat avatar's: the toon look
         if (Json.Flag(Json.Get(src, "extras"), "toon"))
         {
