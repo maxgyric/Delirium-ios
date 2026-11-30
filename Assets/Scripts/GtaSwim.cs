@@ -15,10 +15,10 @@ public static partial class GtaAnim
     public static Clip[] Swim = { new Clip(), new Clip(), new Clip() };
     public static string SwimNames = "";
 
-    /// Every GTA V clip's name the addon has (lower case).
-    public static List<string> VNames()
+    /// Every GTA V clip's name the addon has (lower case), with the GTA V dictionary it came from ("" unknown).
+    public static List<(string name, string from)> VNames()
     {
-        var names = new List<string>();
+        var names = new List<(string, string)>();
         if (!V) return names;
         try
         {
@@ -26,7 +26,12 @@ public static partial class GtaAnim
             if (n <= 0) return names;
             var buf = new byte[n + 1];
             dv_names(buf, buf.Length);
-            names.AddRange(Encoding.UTF8.GetString(buf, 0, n).Split('\n').Where(s => s.Length > 0));
+            foreach (var line in Encoding.UTF8.GetString(buf, 0, n).Split('\n'))
+            {
+                if (line.Length == 0) continue;
+                int tab = line.IndexOf('\t');
+                names.Add(tab < 0 ? (line, "") : (line.Substring(0, tab), line.Substring(tab + 1)));
+            }
         }
         catch (EntryPointNotFoundException) { }
         return names;
@@ -62,11 +67,15 @@ public static partial class GtaAnim
     static void LoadSwim()
     {
         var all = VNames();
-        var sw = all.Where(n => Has(n, "swim", "tread")).ToList();
-        SwimNames = string.Join(", ", sw);
-        Debug.Log("[Hero] GTA V's swimming clips: " + (sw.Count > 0 ? SwimNames : "none (" + all.Count + " clips)"));
-        // not under water, not a start, stop, turn, dive, climb out or death
-        var surface = sw.Where(n => !Has(n, "under", "dive", "scuba", "start", "stop", "turn", "_to_", "_2_", "enter", "exit", "climb", "death", "die", "dead", "fall", "jump", "hit", "melee", "aim", "fire", "shoot")).ToList();
+        // GTA V's swimming: clips from a swimming dictionary (swimming@..., move_ped_swimming...), else named so; never
+        // a ladder's or a climb's (one has "swim" in it: the first fix took a ladder climb for the relaxed swim)
+        string[] notSwim = { "ladder", "climb", "under", "dive", "scuba", "start", "stop", "turn", "_to_", "_2_", "enter", "exit", "getin", "get_on", "get_off", "death", "die", "dead", "fall", "jump", "hit", "melee", "aim", "fire", "shoot", "recover", "flip" };
+        var byDict = all.Where(x => x.from.Contains("swim") && !Has(x.from, "ladder", "climb", "under", "dive", "scuba")).Select(x => x.name).ToList();
+        var byName = all.Where(x => Has(x.name, "swim", "tread")).Select(x => x.name).ToList();
+        var sw = byDict.Count > 0 ? byDict : byName;
+        SwimNames = string.Join(", ", all.Where(x => Has(x.name, "swim", "tread") || x.from.Contains("swim")).Select(x => x.name + (x.from != "" ? " (" + x.from + ")" : "")));
+        Debug.Log("[Hero] GTA V's swimming clips: " + (SwimNames != "" ? SwimNames : "none (" + all.Count + " clips)"));
+        var surface = sw.Where(n => !Has(n, notSwim)).ToList();
         string tread = Pick(surface, n => Has(n, "idle", "tread"), "tread", "idle");
         Swim[0] = tread != null ? GetV(tread, true) : new Clip();
         // swimming forward: every such clip, by its pace (its speed, else how far its root goes a second, else how

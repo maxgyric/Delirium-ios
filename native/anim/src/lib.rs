@@ -583,7 +583,7 @@ impl Anim {
             if let Ok(rd) = std::fs::read_dir(&folder) {
                 for e in rd.flatten() {
                     let n = e.file_name().to_string_lossy().to_ascii_lowercase();
-                    if (n.starts_with("lib_male_move") || n.starts_with("lib_male_guns")) && n.ends_with(".lua") {
+                    if n.starts_with("lib_male_") && n.ends_with(".lua") {
                         if let Ok(t) = std::fs::read_to_string(e.path()) { lua_meta(&t, &mut meta); }
                     }
                 }
@@ -662,6 +662,8 @@ struct Meta {
     // hands, the elbows, the knees and the feet, as the addon numbers them), x forward, y left, z up (m) about his
     // root
     strike: Vec<f32>,
+    // the GTA V clip dictionary it came from ("move_m@generic.ycd", "swimming@swim.ycd")
+    from: String,
 }
 
 fn lua_meta(text: &str, into: &mut HashMap<String, Meta>) {
@@ -683,7 +685,8 @@ fn lua_meta(text: &str, into: &mut HashMap<String, Meta>) {
             let r = &line[i + 7..];
             seq = r.find('"').map(|e| r[..e].to_ascii_lowercase());
             if let Some(s) = &seq {
-                into.insert(s.clone(), Meta { dur: num(line, "dur =").unwrap_or(0.0), ..Default::default() });
+                let from = line.find("from = \"").and_then(|i| { let r = &line[i + 8..]; r.find('"').map(|e| r[..e].to_ascii_lowercase()) }).unwrap_or_default();
+                into.insert(s.clone(), Meta { dur: num(line, "dur =").unwrap_or(0.0), from, ..Default::default() });
             }
             continue;
         }
@@ -778,8 +781,9 @@ pub unsafe extern "C" fn dv_clip(name: *const c_char) -> i32 {
     }
 }
 
-/// (Sandbox) Every GTA V clip's name (the models' sequences, lower case), a line each, into `out` (`cap` bytes,
-/// 0-terminated, cut short if it's small): the whole text's length, or -1.
+/// (Sandbox) Every GTA V clip's name (the models' sequences, lower case), a line each, a tab and the GTA V dictionary
+/// it came from when the clip data says ("swimming@swim.ycd"), into `out` (`cap` bytes, 0-terminated, cut short if
+/// it's small): the whole text's length, or -1.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dv_names(out: *mut c_char, cap: i32) -> i32 {
     let g = STATE_V.lock().unwrap_or_else(|e| e.into_inner());
@@ -787,7 +791,7 @@ pub unsafe extern "C" fn dv_names(out: *mut c_char, cap: i32) -> i32 {
     let mut names: Vec<&String> = a.mdl.iter().chain(a.extra.iter()).flat_map(|m| m.seqs.keys()).collect();
     names.sort();
     names.dedup();
-    let text = names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join("\n");
+    let text = names.iter().map(|n| format!("{n}\t{}", a.meta.get(n.as_str()).map(|m| m.from.as_str()).unwrap_or(""))).collect::<Vec<_>>().join("\n");
     if !out.is_null() && cap > 0 {
         let n = text.len().min(cap as usize - 1);
         unsafe {
@@ -1093,6 +1097,7 @@ mod lua_test {
         let mut m = std::collections::HashMap::new();
         super::lua_meta(T, &mut m);
         let c = &m["gtgl_male_move_wstart_l_m180"];
+        assert_eq!(c.from, "move_m@generic.ycd");
         assert!((c.speed - 51.2 * 0.0254).abs() < 1e-4 && c.dur == 2.0);
         assert_eq!(c.curve.len(), 63);
         assert!((c.curve[60] + 102.4 * 0.0254).abs() < 1e-4 && (c.curve[62] - 179.7).abs() < 1e-4);

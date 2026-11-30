@@ -901,3 +901,7 @@ files (default.xex, the three exported files, the archives) are picked by the la
    once they've gone 25 m), a path to you (corners, every 0.35 s), straight only without one or at the end of a
    partial path (then climbing as before); and a ledge guard: no step where the ground half a metre ahead is more
    than 2 m down.
+- Then the relaxed swim was a ladder climb (a clip with "swim" in its name). dv_names now gives each clip's GTA V
+  dictionary too (the clip data's `from = "....ycd"`, now read from every lib_male_*.lua, as every male_*.mdl is):
+  swimming clips are those from a swimming dictionary (else named so), never a ladder's, climb's, dive's or a
+  start, stop, turn or exit; the log lists them all with their dictionaries.
