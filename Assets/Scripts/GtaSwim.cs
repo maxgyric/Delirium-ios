@@ -44,6 +44,20 @@ public static partial class GtaAnim
         return from.FirstOrDefault(ok);
     }
 
+    // How fast a clip goes: its speed (m/s), else its root's way a second, else its cycles a second (minus: so a
+    // clip with a speed always ranks by it)
+    static float Pace(Clip c)
+    {
+        if (c.Speed > 0.05f) return c.Speed;
+        if (c.Curve != null && c.Curve.Length >= 6)
+        {
+            int last = (c.Curve.Length / 3 - 1) * 3;
+            float way = Mathf.Abs(c.Curve[last] - c.Curve[0]);
+            if (way > 0.05f) return way / Mathf.Max(0.05f, c.Dur);
+        }
+        return 1f / Mathf.Max(0.05f, c.Dur) * 0.1f;
+    }
+
     // The swimming clips by their names (GTA V's move_ped_swimming / swimming@ sets, as the exporter named them).
     static void LoadSwim()
     {
@@ -54,12 +68,23 @@ public static partial class GtaAnim
         // not under water, not a start, stop, turn, dive, climb out or death
         var surface = sw.Where(n => !Has(n, "under", "dive", "scuba", "start", "stop", "turn", "_to_", "_2_", "enter", "exit", "climb", "death", "die", "dead", "fall", "jump", "hit", "melee", "aim", "fire", "shoot")).ToList();
         string tread = Pick(surface, n => Has(n, "idle", "tread"), "tread", "idle");
-        string fast = Pick(surface, n => Has(n, "sprint", "fast"), "sprint", "fast");
-        string swim = Pick(surface, n => n != tread && n != fast && !Has(n, "idle", "tread", "sprint", "fast", "back"), "run", "fwd", "forward", "walk", "loop", "swim");
         Swim[0] = tread != null ? GetV(tread, true) : new Clip();
-        Swim[1] = swim != null ? GetV(swim, true) : new Clip();
-        Swim[2] = fast != null ? GetV(fast, true) : new Clip();
-        if (!Swim[1].Ok && Swim[2].Ok) Swim[1] = Swim[2];
+        // swimming forward: every such clip, by its pace (its speed, else how far its root goes a second, else how
+        // quick its stroke): the slowest the relaxed swim, the fastest the sprint (the names don't say which: the
+        // first guess took the sprint's for the relaxed one)
+        var forward = new List<(string name, Clip c, float pace)>();
+        foreach (var n in surface)
+        {
+            if (n == tread || Has(n, "idle", "tread", "back", "left", "right")) continue;
+            var c = GetV(n, true);
+            if (!c.Ok) continue;
+            forward.Add((n, c, Pace(c)));
+        }
+        forward.Sort((x, y) => x.pace.CompareTo(y.pace));
+        foreach (var f in forward) Debug.Log($"[Hero] swim clip {f.name}: pace {f.pace:F2}");
+        string swim = forward.Count > 0 ? forward[0].name : null, fast = forward.Count > 1 ? forward[forward.Count - 1].name : null;
+        Swim[1] = forward.Count > 0 ? forward[0].c : new Clip();
+        Swim[2] = forward.Count > 1 ? forward[forward.Count - 1].c : new Clip();
         if (!Swim[2].Ok && Swim[1].Ok) Swim[2] = Swim[1];
         if (!Swim[0].Ok && Swim[1].Ok) Swim[0] = Swim[1];
         Debug.Log($"[Hero] swimming: tread {tread ?? "-"}, swim {swim ?? "-"}, fast {fast ?? "-"}");

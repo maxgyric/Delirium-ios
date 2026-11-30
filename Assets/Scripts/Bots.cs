@@ -38,6 +38,12 @@ public partial class Game
         public Vector3 HandPos;
         public Quaternion HandRot;
         public Quaternion[] HandLocal;
+        // his way to you (BotNav.cs)
+        public UnityEngine.AI.NavMeshPath Path;
+        public Vector3[] Corners;
+        public int CornerI;
+        public float PathNext;
+        public bool PathPartial;
     }
 
     readonly List<Bot> bots = new List<Bot>();
@@ -124,6 +130,7 @@ public partial class Game
     // ------------------------------------------------------------------ each frame: their minds
     void BotsUpdate(float dt)
     {
+        NavUpdate(); // (their way round the map: BotNav.cs)
         for (int i = bots.Count - 1; i >= 0; i--)
         {
             var b = bots[i];
@@ -173,17 +180,21 @@ public partial class Game
             float d = to.magnitude;
             if (d > 0.01f) faceYaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
             Vector3 dir = d > 0.01f ? to / d : Vector3.zero;
+            // his way to you round the map (a path, not straight off a bridge's side)
+            Vector3 way = d > 2.2f ? BotWay(b, Where(t), dir) : dir;
+            float wayYaw = way.sqrMagnitude > 0.01f ? Mathf.Atan2(way.x, way.z) * Mathf.Rad2Deg : faceYaw;
             if (gun.Fists)
             {
                 // closing in (running from afar), then a blow when he's in reach and ready
                 float reachIn = 1.6f;
-                if (d > reachIn) want = dir * (d > 3f ? run : walk);
+                if (d > reachIn) want = way * (d > 3f ? run : walk);
+                if (d > 4f) faceYaw = wayYaw; // (on his way: facing where he goes)
                 if (d < 2.4f && Time.time >= b.NextAct && GtaAnim.Melee && BotStartMelee(b, t, null)) { BotMove(b, dt); return; }
             }
             else
             {
                 // a gun: in 5-13 m, with a clear line, shooting in bursts
-                if (d > 13f) want = dir * walk;
+                if (d > 13f) { want = way * walk; faceYaw = wayYaw; }
                 else if (d < 4.5f) want = -dir * walk * 0.8f;
                 if (d < 30f && Time.time >= b.NextShot && Mathf.Abs(Mathf.DeltaAngle(b.Yaw, faceYaw)) < 20f) BotShoot(b, t);
             }
@@ -261,6 +272,7 @@ public partial class Game
                 step = Vector3.ProjectOnPlane(step, new Vector3(h.normal.x, 0f, h.normal.z).normalized);
                 break;
             }
+            if (BotLedge(b, step)) { step = Vector3.zero; b.Vel = Vector3.zero; } // (not off a drop)
             b.Pos += step;
         }
         if (Physics.Raycast(b.Pos + Vector3.up * 0.8f, Vector3.down, out var g, 1.6f, VrWorldMask(), QueryTriggerInteraction.Ignore) && g.point.y > b.Pos.y - 0.45f - Mathf.Max(0f, -b.VelY) * dt)

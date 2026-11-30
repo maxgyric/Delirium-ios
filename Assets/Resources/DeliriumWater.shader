@@ -58,8 +58,11 @@ Shader "Hidden/Delirium/Water"
                 float3 v = normalize(_WorldSpaceCameraPos - i.wpos);
                 float grazing = pow(1.0 - saturate(abs(dot(normalize(i.wn), v))), 3.0);
                 fixed4 c;
-                c.rgb = ripple * _Color.rgb * 1.25 + grazing * 0.25;
-                c.a = saturate(lerp(_Color.a, 0.92, grazing));
+                // far off (a grazing look) it hides more of what's under it but keeps its own colour: lighter in its
+                // own tint, not white (it went pale grey from afar), and its ripples' average, not their mip's grey
+                fixed3 tint = _Color.rgb * 1.25;
+                c.rgb = lerp(ripple * tint, tint * 0.9, grazing * 0.6) + grazing * _Color.rgb * 0.25;
+                c.a = saturate(lerp(_Color.a, 0.8, grazing));
                 UNITY_APPLY_FOG(i.fogCoord, c);
                 return c;
             }

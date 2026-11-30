@@ -884,3 +884,20 @@ files (default.xex, the three exported files, the archives) are picked by the la
   - Clips: dv_names (native/anim) lists the addon's sequences (male_move.mdl and now every male_*.mdl beside it on
     the same skeleton); GtaSwim.cs picks treading, swimming and fast swimming by name (logged: "[Hero] GTA V's
     swimming clips: ..."). Without them: the fall's clip.
+
+## Fixes after the first swim (the user's five)
+1. Blood after a jump (old): FallsUpdate took the hero's clip-driven hips (a jump's landing) for a hard fall and
+   gave him a wound, an artery at times, and a pool. Now only bodies off their clips count (not the hero on his
+   clips, nor a hostile man on his); a real high fall makes him a ragdoll first anyway. Nor a fall into water.
+2. Swimming turned slowly: his speed itself was turned round by the water's drag. Now he turns to the stick
+   (eased, up to 300 deg/s) and swims the way he faces; the drag is on his speed only; a sharp turn costs a little.
+3. The relaxed swim was the sprint's clip: picked by name ("run" first). Now every forward swimming clip is ranked by
+   its pace (its speed, else its root's way a second, else its stroke rate): the slowest is the relaxed swim, the
+   fastest the sprint (each logged with its pace). The switch between them is halfway between their speeds.
+4. Water far off was pale grey: the shader added white and near-full alpha at a grazing look. Now it keeps its own
+   tint (lighter), alpha up to 0.8.
+5. Hostile men fell off thin bridges running straight at you. BotNav.cs: a navmesh baked at run time round them
+   (NavMeshBuilder.UpdateNavMeshDataAsync over the map's colliders, 90 x 50 x 90 m, voxel 0.12 m, radius 0.3; again
+   once they've gone 25 m), a path to you (corners, every 0.35 s), straight only without one or at the end of a
+   partial path (then climbing as before); and a ledge guard: no step where the ground half a metre ahead is more
+   than 2 m down.

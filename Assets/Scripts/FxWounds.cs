@@ -222,6 +222,9 @@ public partial class Game
         {
             if (m?.Body?.Hips == null) continue;
             if (!fallTrack.TryGetValue(m, out var f)) fallTrack[m] = f = new Fall();
+            // on his clips (the hero, a hostile man): a jump's landing is no fall to bleed from (his clip's hips
+            // moved fast); only a ragdoll's landing counts (a real high fall makes him one first)
+            if ((m == hero && heroMode == 0) || (m.BotOf != null && m.BotOf.Mode == 0)) { f.Has = false; continue; }
             Vector3 p = m.Body.Hips.position;
             if (!f.Has) { f.Pos = p; f.Has = true; continue; }
             Vector3 moved = p - f.Pos;
@@ -231,7 +234,7 @@ public partial class Game
             Vector3 was = f.Vel;
             f.Vel = v;
             // came down hard, and stopped
-            if (Time.time >= f.Quiet && was.y < -9f && v.y > was.y * 0.35f && Physics.Raycast(p + Vector3.up * 0.2f, Vector3.down, out var g, 1.2f, VrWorldMask(), QueryTriggerInteraction.Ignore))
+            if (Time.time >= f.Quiet && was.y < -9f && v.y > was.y * 0.35f && float.IsNaN(WaterLevel(p, 1f, 3f)) && Physics.Raycast(p + Vector3.up * 0.2f, Vector3.down, out var g, 1.2f, VrWorldMask(), QueryTriggerInteraction.Ignore))
             {
                 f.Quiet = Time.time + 1f;
                 float k = Mathf.Clamp01((-was.y - 9f) / 10f);

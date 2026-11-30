@@ -206,21 +206,32 @@ public partial class Game
         }
 
         // the stick swims (slowly), Sprint held or tapped swims fast; the water slows every start, stop and turn
-        float slow = 1.2f, fast = 2.2f;
-        if (GtaAnim.Swim[1].Ok && GtaAnim.Swim[1].Speed > 0.3f) slow = GtaAnim.Swim[1].Speed;
-        if (GtaAnim.Swim[2].Ok && GtaAnim.Swim[2].Speed > slow) fast = GtaAnim.Swim[2].Speed;
+        SwimSpeeds(out float slow, out float fast);
         float mag = Mathf.Clamp01(hStick.magnitude);
         Vector3 wish = Quaternion.Euler(0f, hCamYaw, 0f) * new Vector3(hStick.x, 0f, hStick.y);
         sprintPower = Mathf.Max(0f, sprintPower - dt * 0.55f);
         bool quick = heroSprint || sprintPower > 0.5f;
         float target = mag < 0.12f ? 0f : quick ? fast : slow * Mathf.Clamp(mag / 0.7f, 0.5f, 1f);
-        Vector3 want = wish.sqrMagnitude > 1e-6f ? wish.normalized * target : Vector3.zero;
+        // he turns to where the stick points (briskly, eased), and swims the way he faces: the water slows his speed,
+        // not his turning (turning the speed itself round took ages)
         Vector3 flat = new Vector3(heroVel.x, 0f, heroVel.z);
-        flat = Vector3.MoveTowards(flat, want, (want.magnitude > flat.magnitude ? 1.6f : 1.2f) * dt);
-        heroVel = flat;
+        float speed = flat.magnitude;
         if (vrOn) heroYaw = Mathf.MoveTowardsAngle(heroYaw, hCamYaw, 360f * dt);
-        else if (flat.magnitude > 0.15f) heroYaw = Mathf.MoveTowardsAngle(heroYaw, Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg, 200f * dt);
+        else if (target > 0f && wish.sqrMagnitude > 1e-6f)
+        {
+            float wy = Mathf.Atan2(wish.x, wish.z) * Mathf.Rad2Deg;
+            float off = Mathf.DeltaAngle(heroYaw, wy);
+            float rate = Mathf.Clamp(off * 6f, -300f, 300f);
+            heroYaw += rate * dt;
+            // a sharp turn costs some speed
+            speed *= Mathf.Lerp(1f, 0.97f, Mathf.InverseLerp(45f, 150f, Mathf.Abs(off)));
+        }
         heroYawVel = 0f;
+        speed = Mathf.MoveTowards(speed, target, (target > speed ? 1.8f : 1.4f) * dt);
+        Vector3 fwd = Quaternion.Euler(0f, heroYaw, 0f) * Vector3.forward;
+        // a little of the old way left (a drift), most of it the way he faces
+        flat = Vector3.Lerp(flat.sqrMagnitude > 1e-6f ? flat.normalized * speed : fwd * speed, fwd * speed, Mathf.Min(1f, dt * 6f));
+        heroVel = flat;
 
         // up and down: his head kept just out of the water, bobbing (whatever height the clip swims him at)
         if (heroHead == null) heroHead = hero.Body.Bone("Head");
@@ -244,15 +255,26 @@ public partial class Game
         return true;
     }
 
+    // The relaxed swim's speed and the sprint's (their clips', else GTA V's usual)
+    static void SwimSpeeds(out float slow, out float fast)
+    {
+        slow = 1.2f;
+        fast = 2.2f;
+        if (GtaAnim.Swim[1].Ok && GtaAnim.Swim[1].Speed > 0.3f) slow = GtaAnim.Swim[1].Speed;
+        if (GtaAnim.Swim[2].Ok && GtaAnim.Swim[2].Speed > slow + 0.2f) fast = GtaAnim.Swim[2].Speed;
+        else fast = Mathf.Max(fast, slow + 0.8f);
+    }
+
     // His clip while he swims: treading water, swimming, swimming fast (else the fall's, if the addon has none).
     GtaAnim.Clip SwimClip(out float rate)
     {
         float sp = new Vector3(heroVel.x, 0f, heroVel.z).magnitude;
-        var c = sp < 0.25f ? GtaAnim.Swim[0] : sp > 1.75f ? GtaAnim.Swim[2] : GtaAnim.Swim[1];
+        SwimSpeeds(out float slow, out float fast);
+        var c = sp < 0.25f ? GtaAnim.Swim[0] : sp > (slow + fast) * 0.5f ? GtaAnim.Swim[2] : GtaAnim.Swim[1];
         rate = 1f / Mathf.Max(0.05f, c.Dur);
         if (c != GtaAnim.Swim[0])
         {
-            float nominal = c.Speed > 0.3f ? c.Speed : c == GtaAnim.Swim[2] ? 2.2f : 1.2f;
+            float nominal = c == GtaAnim.Swim[2] ? fast : slow;
             rate *= Mathf.Clamp(sp / nominal, 0.6f, 1.5f);
         }
         return c;
