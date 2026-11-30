@@ -865,3 +865,5 @@ files (default.xex, the three exported files, the archives) are picked by the la
   look, fogged.
 - Checked with `convert` on gm_construct_halloween (ripples from its normal map), gm_bigcity_dusk (no picture: tint)
   and Natural Disaster Survival (rbx/water's own texture).
+- Maps converted before this stayed in the app's cache with their opaque water (the cache's name didn't change):
+  the cache name's version is now `_w3`, so every map is converted again once (the old copy is deleted).
