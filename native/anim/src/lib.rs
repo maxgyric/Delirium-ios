@@ -589,12 +589,21 @@ impl Anim {
                 }
             }
         }
-        // the guns' model beside it, when it's there (its aims, shots, reloads)
+        // the addon's other male_*.mdl beside it (male_guns.mdl: the guns' aims, shots, reloads; any with more clips,
+        // its swimming), on the same skeleton
         let mut extra = vec![];
-        if let Some(g) = path.parent().map(|d| d.join("male_guns.mdl")).filter(|g| g.is_file()) {
+        let mut others: Vec<PathBuf> = path.parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| {
+            rd.flatten().map(|e| e.path()).filter(|p| {
+                let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                n.starts_with("male_") && n.ends_with(".mdl") && n != "male_move.mdl" && p.is_file()
+            }).collect()
+        }).unwrap_or_default();
+        others.sort();
+        for g in others {
             match std::fs::read(&g).map_err(|e| e.to_string()).and_then(mdl::Mdl::read) {
-                Ok(x) => extra.push(x),
-                Err(e) => eprintln!("male_guns.mdl: {e}"),
+                Ok(x) if x.bones.len() == m.bones.len() => extra.push(x),
+                Ok(_) => eprintln!("{}: another skeleton", g.display()),
+                Err(e) => eprintln!("{}: {e}", g.display()),
             }
         }
         let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
@@ -767,6 +776,26 @@ pub unsafe extern "C" fn dv_clip(name: *const c_char) -> i32 {
         Ok(i) => V_BASE + i as i32,
         Err(e) => fail(format!("dv_clip: {e}")),
     }
+}
+
+/// (Sandbox) Every GTA V clip's name (the models' sequences, lower case), a line each, into `out` (`cap` bytes,
+/// 0-terminated, cut short if it's small): the whole text's length, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dv_names(out: *mut c_char, cap: i32) -> i32 {
+    let g = STATE_V.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(a) = g.as_ref() else { return fail("dv_names: call dv_open first") };
+    let mut names: Vec<&String> = a.mdl.iter().chain(a.extra.iter()).flat_map(|m| m.seqs.keys()).collect();
+    names.sort();
+    names.dedup();
+    let text = names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join("\n");
+    if !out.is_null() && cap > 0 {
+        let n = text.len().min(cap as usize - 1);
+        unsafe {
+            std::ptr::copy_nonoverlapping(text.as_ptr() as *const c_char, out, n);
+            *out.add(n) = 0;
+        }
+    }
+    text.len() as i32
 }
 
 /// (Sandbox) A GTA V clip's data into `out` (`cap` floats): `what` 0 its root's way (x forward, y left m, turn

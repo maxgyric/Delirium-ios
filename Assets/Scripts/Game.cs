@@ -611,6 +611,7 @@ public partial class Game : MonoBehaviour
         if (heroOn) { HeroUpdate(dt); BikeUpdate(dt); }
         else Pointer();
         BotsUpdate(dt); // (the hostile men: Bots.cs)
+        WaterUpdate(dt); // (floating, splashes: Water.cs)
         SwingsUpdate(dt); // (GTA IV's swingsets: Objects.cs)
         GtaSoundsUpdate();
         BikeAudio(dt);
@@ -709,7 +710,8 @@ public partial class Game : MonoBehaviour
         }
         m.Down = st.Fallen ? m.Down + dt : 0f;
         bool still = st.LyingFor > 0.5f || (m.Down > 4.5f && st.Velocity.magnitude < 0.6f);
-        if (autoGetUp && !m.Cut && m.Down > 1.6f && still && m.FireLeft <= 0f && held != m)
+        // (floating in deep water: no getting up there; Water.cs takes the hero back into swimming)
+        if (autoGetUp && !m.Cut && m.Down > 1.6f && still && m.FireLeft <= 0f && held != m && !st.InWater)
         {
             // "Curl up before getting up": sometimes, a while curled on the ground first
             if ((extra & 2) != 0 && !m.Curled && UnityEngine.Random.value < 0.5f)

@@ -414,6 +414,7 @@ public static partial class GtaAnim
             if (set.Aim[1].Ok) VGuns[g] = set;
         }
         try { LoadMelee(); } catch (Exception e) { Debug.LogWarning("[Hero] GTA V's melee: " + e.Message); }
+        try { LoadSwim(); } catch (Exception e) { Debug.LogWarning("[Hero] GTA V's swimming: " + e.Message); }
         Debug.Log($"[Hero] GTA V's moves: walk {Move[1].Speed:F2} m/s, run {Move[2].Speed:F2}, sprint {Move[3].Speed:F2}; strafes {(strafes && si.Ok ? "yes" : "no")}, {VClimb.Count} climb clips, guns: {string.Join(",", VGuns.Keys)}");
     }
 

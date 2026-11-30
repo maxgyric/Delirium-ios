@@ -346,6 +346,13 @@ public partial class Game
             var st = nm.State(owner);
             if (!st.Ragdolled) return;
             heroPos = Feet(hero);
+            // knocked into deep water: floating a while, then swimming (Water.cs)
+            if (heroMode == 1 && st.InWater && !hero.Killed && !st.Dead)
+            {
+                heroKnocked += dt;
+                if (heroKnocked > 2f) HeroTakeBack(st.Velocity);
+                return;
+            }
             if (heroMode == 2 && !st.Fallen && !hero.Killed && !hero.HighFalling) Drunk(st, dt); // falling: his to wheel
             // knocked but he kept his feet: his clips again once he's steady
             if (heroMode == 1 && !st.Fallen && st.Balancing && Landed(st) && !hero.Killed && !st.Dead && hero.FireLeft <= 0f)
@@ -403,6 +410,12 @@ public partial class Game
         if (climbing)
         {
             ClimbUpdate(dt);
+            Step(dt);
+            return;
+        }
+        if (SwimWalk(dt))
+        {
+            // in deep water: swimming (Water.cs)
             Step(dt);
             return;
         }
@@ -573,7 +586,8 @@ public partial class Game
                 heroAir += dt;
                 // a long way down: Delirium's high fall (by how far he's fallen, not how fast: a vault's drop off its
                 // clip came out fast, and a ledge a couple of metres down threw him into a ragdoll)
-                if (heroFallFrom - heroPos.y > 4.5f && heroVy < -6f) Knock(true);
+                // (into deep water: he goes in and swims)
+                if (heroFallFrom - heroPos.y > 4.5f && heroVy < -6f && !WaterBelow(heroPos, 8f)) Knock(true);
             }
         }
         heroVelSlid = heroVel;
@@ -666,6 +680,12 @@ public partial class Game
             if (speed > 0.5f && !heroAim && j[1].Ok) { rate = 1f / j[1].Dur; return j[1]; }
             if (!heroAim) { rate = 1f / move[0].Dur; return move[0]; }
             speed = new Vector3(heroVel.x, 0f, heroVel.z).magnitude;
+        }
+        // swimming (Water.cs): GTA V's clips if the addon has them, else the fall's
+        if (heroSwim && !climbing)
+        {
+            if (GtaAnim.Swim[1].Ok) return SwimClip(out rate);
+            if (j[1].Ok) { rate = 1f / j[1].Dur; return j[1]; }
         }
         // GTA V's climb (two of its heights blended) or the vault's way down
         if (climbing) { hPhaseSet = Mathf.Clamp01(clT / clA.Dur); rate = 0f; b = clB; w = clB != null ? clW : 0f; return clA; }

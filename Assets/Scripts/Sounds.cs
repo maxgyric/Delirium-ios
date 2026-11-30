@@ -7,7 +7,7 @@ using UnityEngine;
 
 public partial class Game
 {
-    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Count }
+    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Splash, Count }
 
     AudioClip[] sfx;
     AudioSource[] voices;
@@ -33,6 +33,7 @@ public partial class Game
         sfx[(int)Sfx.Shotgun] = Make("shotgun", rng, 0.7f, 80f, 1f, 1f, 0.11f, 0.4f, 0.1f);
         sfx[(int)Sfx.Sniper] = Make("sniper", rng, 0.9f, 95f, 1f, 1f, 0.09f, 0.55f, 0.16f);
         sfx[(int)Sfx.Jump] = Whoosh("jump", rng, 0.2f);
+        sfx[(int)Sfx.Splash] = Make("splash", rng, 0.75f, 55f, 0.35f, 1f, 0.2f, 0.45f, 0.05f);
         // (the spurt you gave: Resources/BloodSquirt.wav; else a made-up one)
         sfx[(int)Sfx.Squirt] = Resources.Load<AudioClip>("BloodSquirt") ?? Squirt("squirt", rng, 0.3f);
         var go = new GameObject("Sounds");

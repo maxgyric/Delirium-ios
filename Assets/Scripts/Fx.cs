@@ -11,7 +11,7 @@ public partial class Game
 {
     class FxSet
     {
-        public ParticleSystem Mist, Drops, Sparks, Dust, Smoke, Flash, Tracer, Shell;
+        public ParticleSystem Mist, Drops, Sparks, Dust, Smoke, Flash, Tracer, Shell, Splash;
         public Material Splat, Hole, Pool, Run;
         public Light Light;
     }
@@ -58,6 +58,7 @@ public partial class Game
             Flash = FxSystem(root, "Muzzle flash", FxMat(sh, star, true), 0f, 40, false, 0f),
             Tracer = FxSystem(root, "Tracers", FxMat(sh, blob, true), 0f, 60, true, 0.0035f),
             Shell = FxSystem(root, "Shells", FxMat(sh, blob, false), 1f, 40, true, 0.004f),
+            Splash = FxSystem(root, "Splash", FxMat(sh, soft, false), 1f, OnQuest ? 80 : 200, true, 0.02f), // (Water.cs)
             Splat = FxMat(sh, splat, false, -2f),
             Hole = FxMat(sh, hole, false, -2f),
             Pool = FxMat(sh, FxPoolTex(96), false, -2f),

@@ -277,6 +277,7 @@ public partial class Game
     {
         Debug.Log("[Sandbox] map " + mapName + " freed (memory " + Mem() + ")");
         FxClearMarks(); // (the bullet holes and the blood on it)
+        WaterClear();
         ClearSwings(); // (and what was put on it)
         // the meshes its renderers draw: its own and the batches made of them (not freed with their objects)
         var meshes = new HashSet<Mesh>();
@@ -519,7 +520,12 @@ public partial class Game
             bool part = partOf != null;
             if (!part) still.Add(mf.gameObject);
             if (mf.sharedMesh == null || mf.sharedMesh.GetIndexCount(0) < 3) continue;
-            if (mf.gameObject.name.Contains("[nocollide]")) continue; // a GMod map's water: drawn, not stood on
+            if (mf.gameObject.name.Contains("[nocollide]"))
+            {
+                // a GMod map's water: drawn, not stood on; its surface kept for swimming and floating (Water.cs)
+                if (!mf.gameObject.name.Contains("[sky3d]")) WaterAdd(mf);
+                continue;
+            }
             var col = mf.gameObject.AddComponent<MeshCollider>();
             col.sharedMesh = mf.sharedMesh;
             if (EntMoves(partOf)) continue; // (one that moves: not in Delirium's still world; a moving box of its own)

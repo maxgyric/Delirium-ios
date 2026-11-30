@@ -867,3 +867,20 @@ files (default.xex, the three exported files, the archives) are picked by the la
   and Natural Disaster Survival (rbx/water's own texture).
 - Maps converted before this stayed in the app's cache with their opaque water (the cache's name didn't change):
   the cache name's version is now `_w3`, so every map is converted again once (the old copy is deleted).
+
+## Water physics and swimming
+- The user: Delirium has water physics; Grand Theft Gmod has swimming clips. Water.cs:
+  - A map's water (GMod water: drawn, no collider; materials on Hidden/Delirium/Water) has its level faces kept
+    when the map is built (WaterAdd, before the static batching), found by (x, z) on a 4 m grid. WaterLevel(p): the
+    nearest surface from a little under p to well over it.
+  - Every ragdoll over water gets Delirium's water (nm_agent_set_water through DeliriumRagdolls.SetWater, every
+    0.1 s when it changes): down in it he floats face up. A floater doesn't get up in the water (Mind's get-up
+    waits for !InWater). The hero knocked into deep water floats 2 s, then is taken back into swimming.
+  - A splash (spray, foam and a made-up sound by how fast) when a man's hips go in faster than 1.5 m/s.
+  - The hero in water deeper than 1.45 m (his feet in it) swims: the stick slowly, Sprint fast, the water slowing
+    every start, stop and turn; his head kept just out of the water (measured off his posed head, so any clip's
+    height works), bobbing; Jump at a ledge climbs out (GTA V's climb); 1.2 m deep he walks again. A high fall into
+    deep water is a dive in, not Delirium's high fall.
+  - Clips: dv_names (native/anim) lists the addon's sequences (male_move.mdl and now every male_*.mdl beside it on
+    the same skeleton); GtaSwim.cs picks treading, swimming and fast swimming by name (logged: "[Hero] GTA V's
+    swimming clips: ..."). Without them: the fall's clip.
