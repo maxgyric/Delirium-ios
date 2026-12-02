@@ -946,3 +946,6 @@ files (default.xex, the three exported files, the archives) are picked by the la
   against the dive's body line (hips to head), and gets a light shove (10 kg x speed) besides. Landed, he lies and
   rolls over with the camera; the stick, Jump, Sprint or Get up (the Dive button relabelled) stand him up (the user
   had held the stick all along: that was what stood him up at once, and that stays).
+- Procedural (the user): a wall at his body's height is a hit anywhere in the dive, low over the ground too (it was
+  skipped within 12 cm of the floor) and while he slides after landing (any speed over 0.8 m/s, it took 3.5 m/s and
+  the mover's side contact): a dive along the floor into a wall, onto a box with a wall behind, all ragdolls.

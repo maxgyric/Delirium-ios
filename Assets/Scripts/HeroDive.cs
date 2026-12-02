@@ -120,7 +120,8 @@ public partial class Game
             // his head reaches past his mover (the pose lies along the dive): a wall ahead of it stops him
             Vector3 ahead = flat.sqrMagnitude > 0.01f ? flat.normalized : Quaternion.Euler(0f, diveYaw, 0f) * Vector3.forward;
             // (0.2 m sooner than his head would touch, and a frame's flight more: else a jerk as the ragdoll met the wall)
-        if (diveT > 0.05f && heroPos.y > FloorUnder(heroPos + Vector3.up * 0.5f) + 0.12f && DiveWallAhead(ahead, flat.magnitude * dt * 2f + 0.75f))
+        // (low over the ground too: a dive along the floor into a wall, or onto a box with a wall behind it, is a hit)
+        if (diveT > 0.05f && flat.magnitude > 0.8f && DiveWallAhead(ahead, flat.magnitude * dt * 2f + 0.75f))
             {
                 DiveHit("a wall", false);
                 return true;
@@ -179,7 +180,8 @@ public partial class Game
             heroVel = flat;
             var flags = cc.Move(flat * dt + Vector3.down * 0.06f);
             heroPos = cc.transform.position;
-            if ((flags & CollisionFlags.Sides) != 0 && flat.magnitude > 3.5f && DiveWallAhead(flat, 0.4f)) { DiveHit("a wall, sliding", false); return true; }
+            // sliding into a wall (or a box's side) at his body's height: a hit, as in the air
+            if (flat.magnitude > 0.8f && DiveWallAhead(flat, flat.magnitude * dt * 2f + 0.75f)) { DiveHit("a wall, sliding", false); return true; }
             if ((flags & CollisionFlags.Below) == 0) { diveLandT = -1f; heroVy = 0f; } // (slid off an edge: falling again)
             // lying there, rolling with the camera, till he moves, jumps, sprints or Get up (the button: DivePress)
             bool wants = hStick.magnitude > 0.3f || hJumpReq || heroSprint;
