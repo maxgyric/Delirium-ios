@@ -215,8 +215,9 @@ public partial class Game
     // His pose while he dives: the way he dives, rolled with your aim (two of the addon's poses blended).
     GtaAnim.Clip DiveClip(out float rate, out GtaAnim.Clip b, out float w)
     {
-        var gun = kGuns[weapon % kGuns.Length];
-        int p = !gun.Fists && !gun.Long ? 1 : 0;
+        // (the rifle's poses whatever he holds: the arms out ahead, as the user saw the addon in GMod; its pistol
+        // poses keep the hands at the belly, GMod's aim layers putting them out)
+        int p = 0;
         int baseI = diveWay * 4;
         // the camera straight ahead: on his belly, face down (the user: not on his back); turned 90: on his side, 180:
         // on his back (the addon's middle)
@@ -298,6 +299,8 @@ public partial class Game
         diveDoll = true;
         diveDollLying = false;
         diveDollPrevSet = false;
+        diveDollPrevChest = Vector3.zero;
+        diveDollRollRate = 0f;
         diveDollT = diveDollAirT = 0f;
         diveDollVels.Clear();
         nm.React(owner, "stopAllBehaviours");
@@ -354,18 +357,44 @@ public partial class Game
         if (gap.magnitude < 5f * Mathf.Deg2Rad) gap = Vector3.zero;
         Vector3 aim = Vector3.ClampMagnitude(gap * 5f, 5f); // rad/s: 90 degrees off, turning at about 5
         Vector3 dw = (aim - diveDollSpin) * 0.35f;
-        if (diveDollLying)
-        {
-            var body = hero.Body;
-            Transform head = body.Bone("Head");
-            if (head == null) return;
-            Vector3 len = (head.position - body.Hips.position).normalized;
-            if (Mathf.Abs(len.y) > 0.8f) return; // (head up or down: no length to roll about)
-            dw = Vector3.Project(dw, len) * 0.7f;
-            if (Mathf.Abs(Vector3.Dot(gap, len)) < 0.2f && Mathf.Abs(Vector3.Dot(diveDollSpin, len)) < 0.5f) return;
-        }
+        if (diveDollLying) { DiveDollRoll(dt); return; }
         dw = Vector3.ClampMagnitude(dw, 0.6f); // a little each frame
         if (dw.sqrMagnitude > 1e-4f) nm.Spin(hero.Body.transform, dw);
+    }
+
+    // Lying: turned about his own length (where his head is from his hips, not the dive's) so his chest goes where
+    // the camera's roll says: belly down looking along him, his chest toward where you look as you turn the camera,
+    // on his back looking back at him. From his chest's way (his hips' left-right line across his length) as NM drew
+    // him; spun by the gap (much harder than flying: the floor holds him), less the roll he has (smoothed).
+    float diveDollRollRate;
+    Vector3 diveDollPrevChest;
+
+    void DiveDollRoll(float dt)
+    {
+        var body = hero.Body;
+        Transform head = body.Bone("Head"), hips = body.Hips, l = body.Bone("LeftUpLeg"), r = body.Bone("RightUpLeg");
+        if (head == null || hips == null || l == null || r == null) return;
+        Vector3 len = head.position - hips.position, right = r.position - l.position;
+        if (len.magnitude < 0.1f || right.magnitude < 0.05f) return;
+        len.Normalize();
+        Vector3 fwd = Vector3.ProjectOnPlane(len, Vector3.up);
+        if (fwd.magnitude < 0.3f) { diveDollPrevChest = Vector3.zero; return; } // (head up or down: no length to roll about)
+        fwd.Normalize();
+        // his heading is his body's now (slid, turned): the camera's roll is taken from it, the pose fed along it
+        if (diveWay == 0) heroYaw = diveYaw = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg;
+        Vector3 chest = Vector3.ProjectOnPlane(Vector3.Cross(right, len), len).normalized;
+        Vector3 down = Vector3.ProjectOnPlane(Vector3.down, len).normalized;
+        Vector3 left = Vector3.ProjectOnPlane(Vector3.Cross(fwd, Vector3.up), len).normalized;
+        float th = diveRoll * Mathf.Deg2Rad;
+        Vector3 want = (down * Mathf.Cos(th) + left * Mathf.Sin(th)).normalized;
+        float err = Vector3.SignedAngle(chest, want, len) * Mathf.Deg2Rad;
+        float rate = diveDollPrevChest == Vector3.zero ? 0f : Vector3.SignedAngle(diveDollPrevChest, chest, len) * Mathf.Deg2Rad / Mathf.Max(dt, 1e-3f);
+        diveDollPrevChest = chest;
+        diveDollRollRate = Mathf.Lerp(diveDollRollRate, rate, 0.4f);
+        if (Mathf.Abs(err) < 10f * Mathf.Deg2Rad && Mathf.Abs(diveDollRollRate) < 0.4f) return;
+        float aim = Mathf.Clamp(err * 6f, -7f, 7f); // rad/s: 90 degrees off, rolling at about 7
+        float dw = Mathf.Clamp((aim - diveDollRollRate) * 0.5f, -1.2f, 1.2f);
+        nm.Spin(body.transform, len * dw);
     }
 
     // Lets the pose go (his own physics from here).

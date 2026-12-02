@@ -145,6 +145,9 @@ namespace Delirium.Ragdoll
         internal static bool HeadshotKills;
         /// The Force settings: every shot's, blow's and explosion's strength times these.
         internal static float ShotForce = 1f, MeleeForce = 1f, ExplosionForce = 1f;
+        /// How far the game's frame is between NM's last two 60 Hz steps (0..1): the ragdolls are drawn that far from
+        /// the one to the other (else a fast one judders: some frames a step, some two, some none).
+        internal static float StepBlend = 1f;
         /// The Body settings: fit each character's weight and balance to its own shape (off: the game man's on its bones),
         /// and every body's strength.
         internal static bool Adaptive = true;
@@ -413,8 +416,9 @@ namespace Delirium.Ragdoll
                 {
                     var agents = g.Select(d => d.agent).ToArray();
                     Check(nm_world_step_agents(g.Key, agents, agents.Length, 1 / 60f, 0));
-                    foreach (var d in g) Heard(d);
+                    foreach (var d in g) { Heard(d); d.Capture(); }
                 }
+            StepBlend = Mathf.Clamp01(clock * 60f);
             var now = said.ToList();
             said.Clear();
             foreach (var (who, name, slot, v) in now) Feedback?.Invoke(who, name, slot, v);
@@ -2275,9 +2279,31 @@ namespace Delirium.Ragdoll
             if (Plugin.Follows.Count > 0 || Fed) Plugin.Check(nm_rig_incoming(rig, agent, Frames()));
         }
 
+        // NM's pose after each of its steps, this one's and the one before (drawn between them: Plugin.StepBlend)
+        float[] stepNow, stepBefore;
+        int stepHips = -1, stepsSeen;
+
+        internal void Capture()
+        {
+            if (stepNow == null) { stepNow = new float[pose.Length]; stepBefore = new float[pose.Length]; }
+            (stepBefore, stepNow) = (stepNow, stepBefore);
+            stepHips = nm_rig_pose(rig, agent, stepNow);
+            stepsSeen = Mathf.Min(stepsSeen + 1, 2);
+        }
+
         public void Pose()
         {
             Owner.SetPositionAndRotation(pinned.at, pinned.turn);
+            if (stepsSeen > 0 && stepHips >= 0)
+            {
+                // between its last two steps, as far as the frame is
+                float a = stepsSeen > 1 ? Plugin.StepBlend : 1f;
+                float[] p = stepNow, q = stepsSeen > 1 ? stepBefore : stepNow;
+                bones[0].rotation = Quaternion.Slerp(Turn(q, 0), Turn(p, 0), a);
+                for (int b = 1; b < bones.Length; b++) bones[b].localRotation = Quaternion.Slerp(Turn(q, b * 4), Turn(p, b * 4), a);
+                bones[stepHips].position = Vector3.Lerp(Unity(q, bones.Length * 4), Unity(p, bones.Length * 4), a);
+                return;
+            }
             int hips = nm_rig_pose(rig, agent, pose);
             // The hips are the rig's root: their turn is a world one, every other bone's is under its parent.
             bones[0].rotation = Turn(pose, 0);

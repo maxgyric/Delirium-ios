@@ -912,7 +912,10 @@ public partial class Game
             if (Mathf.Abs(d) < 135f) hCamYaw += d * (1f - Mathf.Exp(-(0.5f + 1.5f * Mathf.InverseLerp(1f, 7f, sp)) * dt));
             hCamPitch = Mathf.Lerp(hCamPitch, 10f, 1f - Mathf.Exp(-0.7f * dt));
         }
-        Vector3 want = onFeet ? heroPos + Vector3.up * camHigh : hero.Body.Hips.position + Vector3.up * 0.5f;
+        // (diving on Delirium: his centre of mass, not his hips, which turn and swing with the pose)
+        Vector3 want = onFeet ? heroPos + Vector3.up * camHigh
+            : diveDoll ? nm.State(hero.Body.transform).Centre + Vector3.up * 0.5f
+            : hero.Body.Hips.position + Vector3.up * 0.5f;
         // a little lag (more up and down: no bob from his steps)
         Vector3 p = hPivot;
         p.x = Mathf.SmoothDamp(p.x, want.x, ref camPivotV.x, 0.05f, Mathf.Infinity, dt);

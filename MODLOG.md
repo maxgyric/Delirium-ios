@@ -1011,3 +1011,14 @@ files (default.xex, the three exported files, the archives) are picked by the la
   zone; the hard hit needs over 4.5 m/s lost in 0.1 s from over 4.5; the high fall for the diving hero only past
   9 m/s down with no floor 4 m under; touching down from over 8.5 m/s down lets the pose go (Balance).
 - The user: diving from a great height must never turn into the falling ragdoll in the air: Falling() skips the diving hero altogether (landing from over 8.5 m/s still lets the pose go).
+- The user: still shaking flying; lying he can't roll where the camera goes; his arms stay at his belly (the addon's
+  rifle poses have them out ahead; its pistol poses keep the hands at the belly, GMod's aim layers putting them out).
+  - The shake: NM steps at a fixed 60 Hz and the ragdolls were drawn at its last step: at 58 fps some frames a step,
+    some two, some none: fast (flying) it judders, the camera on his hips with it. The bridge keeps each ragdoll's
+    pose after its last two steps (Capture, after each world step) and draws between them by how far the frame is
+    (StepBlend = the clock's remainder x 60): every ragdoll drawn smoothly. The camera follows his centre of mass
+    diving on Delirium (not his hips, which turn with the pose).
+  - Rolling lying: by his chest about his own length (his hips' left-right line across hips-to-head), toward the
+    camera's roll taken from his body's heading now (diveYaw follows his body lying, forward dives), spun by the gap
+    x 6 (at most 7 rad/s), half the difference from his smoothed roll rate a frame, at most 1.2.
+  - The arms: the rifle poses whatever he holds.
