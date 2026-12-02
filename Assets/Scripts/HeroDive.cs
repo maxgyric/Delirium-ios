@@ -2,9 +2,10 @@
 // him off his feet the way the stick points, or the way he runs (aiming: forward, back, left or right of where he
 // aims, as the addon has it), with a jump's lift and at least a sprint's speed; in the air a second push up. He flies
 // lying in the addon's pose; aiming, he rolls with your aim ("spinning": on his back looking ahead, on a side, on his
-// belly). What he hits on the way (a wall, an edge he catches, a man, the ground too hard) is Delirium's: a ragdoll
-// with his speed. A clean landing slides him to a stop on the floor; he lies there until you move, jump, sprint or
-// dive again, then gets up (Delirium's get-up from where he lies).
+// belly) as you turn the camera (aiming or not). What he hits on the way (a wall, an edge he catches, a man, the
+// ground too hard) is Delirium's: a ragdoll with his speed. A clean landing slides him to a stop on the floor; he lies
+// there until you move, jump, sprint or dive again, then gets up with GTA IV's get-up from where he lies (no ragdoll:
+// the user saw the ragdoll's flop on every landing).
 using UnityEngine;
 
 public partial class Game
@@ -69,14 +70,24 @@ public partial class Game
         Knock(hard);
     }
 
-    // Lying after the dive, he gets up: Delirium's ragdoll from where he lies, and its get-up at once.
+    // Lying after the dive, he gets up: GTA IV's get-up (from his back or front) from the pose he lies in, as from a
+    // ragdoll but without one (BeginRise; HeroUp puts him back on his clips at its end).
     void DiveGetUp()
     {
         DiveEnd();
         heroVel = Vector3.zero;
         heroVy = 0f;
-        Knock(false);
-        if (heroMode != 0) hero.Down = 1.5f; // (the get-up starts as soon as he's still)
+        heroGround = true;
+        HeroPose(); // (his bones as he lies, for the get-up to start from)
+        BeginRise(hero);
+    }
+
+    // A wall really there (not the floor's edge the low mover brushed on landing): steep, at his body's height.
+    bool DiveWallAhead(Vector3 dir, float reach)
+    {
+        if (dir.sqrMagnitude < 1e-4f) return false;
+        return Physics.SphereCast(heroPos + Vector3.up * 0.35f, 0.18f, dir.normalized, out var h, reach, VrWorldMask(), QueryTriggerInteraction.Ignore)
+            && h.normal.y < 0.5f && h.collider.attachedRigidbody == null;
     }
 
     // Each frame of a dive (from Walk): true while he dives.
@@ -85,8 +96,9 @@ public partial class Game
         if (!heroDiving) return false;
         if (heroMode != 0 || hero == null) { DiveEnd(); return false; }
         diveT += dt;
-        // his roll with your aim (the addon's omni_roll: eye yaw less the dive's, + looking left)
-        float roll = heroAim ? -Mathf.DeltaAngle(diveYaw, hCamYaw) : 0f;
+        // his roll with where you look (the addon's omni_roll: eye yaw less the dive's, + looking left): the camera's,
+        // aiming or not
+        float roll = -Mathf.DeltaAngle(diveYaw, hCamYaw);
         diveRoll = Mathf.LerpAngle(diveRoll, roll, 1f - Mathf.Exp(-12f * dt));
         // into deep water: he swims (Water.cs)
         float lvl = WaterLevel(heroPos + Vector3.up * 0.3f, 1f, 30f);
@@ -106,8 +118,7 @@ public partial class Game
             Vector3 v = flat + Vector3.up * heroVy;
             // his head reaches past his mover (the pose lies along the dive): a wall ahead of it stops him
             Vector3 ahead = flat.sqrMagnitude > 0.01f ? flat.normalized : Quaternion.Euler(0f, diveYaw, 0f) * Vector3.forward;
-            if (diveT > 0.05f && Physics.SphereCast(heroPos + Vector3.up * 0.3f, 0.2f, ahead, out var wall, flat.magnitude * dt + 0.55f, VrWorldMask(), QueryTriggerInteraction.Ignore)
-                && wall.normal.y < 0.6f && wall.collider.attachedRigidbody == null)
+            if (diveT > 0.05f && heroPos.y > FloorUnder(heroPos + Vector3.up * 0.5f) + 0.12f && DiveWallAhead(ahead, flat.magnitude * dt + 0.55f))
             {
                 DiveHit("a wall", false);
                 return true;
@@ -126,12 +137,18 @@ public partial class Game
             }
             var flags = cc.Move(v * dt);
             heroPos = cc.transform.position;
-            if (diveT > 0.05f && (flags & (CollisionFlags.Sides | CollisionFlags.Above)) != 0)
+            bool down = (flags & CollisionFlags.Below) != 0 && heroVy < 0f && diveT > 0.1f;
+            // (touching down, the low mover brushes the floor's edges: a landing, not a hit)
+            if (!down && diveT > 0.05f)
             {
-                DiveHit((flags & CollisionFlags.Above) != 0 ? "something over him" : "an edge", false);
-                return true;
+                if ((flags & CollisionFlags.Sides) != 0 && DiveWallAhead(ahead, 0.45f)) { DiveHit("an edge", false); return true; }
+                if ((flags & CollisionFlags.Above) != 0 && heroVy > 0f && Physics.Raycast(heroPos + Vector3.up * 0.3f, Vector3.up, 0.6f, VrWorldMask(), QueryTriggerInteraction.Ignore))
+                {
+                    DiveHit("something over him", false);
+                    return true;
+                }
             }
-            if ((flags & CollisionFlags.Below) != 0 && heroVy < 0f && diveT > 0.1f)
+            if (down)
             {
                 if (heroVy < -8f) { DiveHit("the ground, hard", true); return true; } // (a long fall: Delirium's high fall)
                 diveLandT = 0f;
@@ -147,7 +164,7 @@ public partial class Game
             heroVel = flat;
             var flags = cc.Move(flat * dt + Vector3.down * 0.06f);
             heroPos = cc.transform.position;
-            if ((flags & CollisionFlags.Sides) != 0 && flat.magnitude > 2.5f) { DiveHit("a wall, sliding", false); return true; }
+            if ((flags & CollisionFlags.Sides) != 0 && flat.magnitude > 3.5f && DiveWallAhead(flat, 0.4f)) { DiveHit("a wall, sliding", false); return true; }
             if ((flags & CollisionFlags.Below) == 0) { diveLandT = -1f; heroVy = 0f; } // (slid off an edge: falling again)
             bool wants = hStick.magnitude > 0.3f || hJumpReq || heroSprint;
             if (diveLandT > 0.5f && wants && flat.magnitude < 1.5f)

@@ -301,10 +301,7 @@ impl Anim {
                 // another of the addon's models: its bones put onto the first one's by name
                 let (x, ai) = self.extra.iter().find_map(|x| x.seqs.get(&seq).map(|&ai| (x, ai))).ok_or(format!("no sequence {name} in the models"))?;
                 let mut a = mdl_animation(x, ai)?;
-                a.tracks.retain_mut(|t| match m.bones.iter().position(|b| b.name.eq_ignore_ascii_case(&x.bones[t.bone as usize].name)) {
-                    Some(b) => { t.bone = b as u16; true }
-                    None => false,
-                });
+                extra_onto(m, x, ai, &mut a)?;
                 a
             }
         } else {
@@ -645,6 +642,56 @@ fn mdl_animation(m: &mdl::Mdl, ai: usize) -> Result<anim::Animation, String> {
         tracks.push(anim::Track { kind: anim::BONE_TRANSLATION, bone: b as u16, values: std::mem::take(&mut pos[b]) });
     }
     Ok(anim::Animation { name: ad.name.trim_start_matches('@').to_string(), hash: 0, frames: ad.frames, duration: (ad.frames.max(2) - 1) as f32 / ad.fps.max(1.0), tracks, mover_rotation: None, events: vec![] })
+}
+
+/// (Sandbox) Another model's animation onto the addon's skeleton: its tracks put onto the bones of the same name. A
+/// bone whose parent there isn't its parent here (an animation extension's pelvis hangs off the model itself, the
+/// addon's off a root of its own) is given its place in the model as the other has it, under this parent at rest:
+/// else its rotation was taken in the wrong frame (the dive's lying poses came out bent).
+fn extra_onto(m: &mdl::Mdl, x: &mdl::Mdl, ai: usize, a: &mut anim::Animation) -> Result<(), String> {
+    let by_name = |name: &str| m.bones.iter().position(|b| b.name.eq_ignore_ascii_case(name));
+    let main_rest: Vec<Frame> = {
+        let local: Vec<Frame> = m.bones.iter().map(|b| (b.pos, b.quat)).collect();
+        let parents: Vec<Option<usize>> = m.bones.iter().map(|b| b.parent).collect();
+        world(&parents, &local)
+    };
+    let x_parents: Vec<Option<usize>> = x.bones.iter().map(|b| b.parent).collect();
+    // the bones whose parent differs: (x bone, main bone, main parent)
+    let mut refit: Vec<(usize, usize, Option<usize>)> = vec![];
+    for (xb, bone) in x.bones.iter().enumerate() {
+        let Some(mb) = by_name(&bone.name) else { continue };
+        let xp = bone.parent.map(|p| x.bones[p].name.to_ascii_lowercase());
+        let mp = m.bones[mb].parent.map(|p| m.bones[p].name.to_ascii_lowercase());
+        if xp != mp { refit.push((xb, mb, m.bones[mb].parent)); }
+    }
+    if !refit.is_empty() {
+        let frames = x.anims[ai].frames;
+        for f in 0..frames {
+            let w = world(&x_parents, &x.frame(ai, f)?);
+            for &(xb, _, mp) in &refit {
+                let (pos, rot) = w[xb];
+                let local = match mp {
+                    Some(p) => {
+                        let inv = main_rest[p].1.inverse();
+                        (inv * (pos - main_rest[p].0), (inv * rot).normalize())
+                    }
+                    None => (pos, rot),
+                };
+                for t in a.tracks.iter_mut().filter(|t| t.bone as usize == xb) {
+                    match t.kind {
+                        anim::BONE_ROTATION => for (k, v) in [local.1.x, local.1.y, local.1.z, local.1.w].into_iter().enumerate() { t.values[k][f] = v; },
+                        anim::BONE_TRANSLATION => for (k, v) in [local.0.x, local.0.y, local.0.z].into_iter().enumerate() { t.values[k][f] = v; },
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    a.tracks.retain_mut(|t| match by_name(&x.bones[t.bone as usize].name) {
+        Some(b) => { t.bone = b as u16; true }
+        None => false,
+    });
+    Ok(())
 }
 
 /// (Sandbox) A GTA V clip's data (Grand Theft Gmod's lua): its speed (m/s), length, its root's way over the clip

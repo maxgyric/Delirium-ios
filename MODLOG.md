@@ -926,3 +926,14 @@ files (default.xex, the three exported files, the archives) are picked by the la
   edge, something over him, a man (MeleeHit on him) or the ground at over 8 m/s: Delirium (Knock) with his speed.
   A clean landing slides to a stop; after 0.5 s moving, jumping, sprinting or Dive ("Up") gets him up: a ragdoll
   from where he lies with Down set, so Delirium's get-up runs at once. Into deep water: he swims.
+- First try (the user's screenshot): the dive pose came out bent (torso up, legs out to a side) and didn't roll;
+  every clean landing went to a ragdoll. Fixes:
+  - extra_onto (native/anim): another model's bone whose parent differs from the addon's (an animation extension's
+    pelvis hangs off the model itself; Grand Theft Gmod's may hang off a root bone of its own) gets its model-space
+    frame re-expressed under the addon's parent at rest, frame by frame; before, its rotation was taken as local to
+    the wrong parent.
+  - The roll follows the camera, aiming or not.
+  - A landing isn't a hit: when the mover touches down, its brushing the floor's edges (Sides) is ignored; a hit
+    needs a steep surface at body height ahead (a sphere cast), "over him" a ceiling really there.
+  - Getting up after a clean dive: GTA IV's get-up straight from the lying pose (BeginRise, as from a ragdoll but
+    without one), not a ragdoll first.
