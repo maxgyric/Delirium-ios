@@ -343,10 +343,13 @@ public partial class Game
         var body = hero.Body;
         Quaternion now = body.Hips.rotation; // NM's, drawn last frame
         Vector3 was = body.Hips.position;
+        // lying: his roll read off NM's body (before the pose goes over the bones: read after, it was the pose's own,
+        // and he spun on nothing)
+        if (dt > 0f && diveDollLying) DiveDollRoll(dt);
         body.Apply(dC, was, heroYaw);
         body.Hips.position = was;
         DiveAimArms();
-        if (dt > 0f) DiveDollSteer(now, body.Hips.rotation, dt);
+        if (dt > 0f && !diveDollLying) DiveDollSteer(now, body.Hips.rotation, dt);
     }
 
     // His whole body turned toward the pose's turn: a spin about his centre of mass (Spin), by the gap, less the turn
@@ -372,7 +375,6 @@ public partial class Game
         if (gap.magnitude < 5f * Mathf.Deg2Rad) gap = Vector3.zero;
         Vector3 aim = Vector3.ClampMagnitude(gap * 5f, 5f); // rad/s: 90 degrees off, turning at about 5
         Vector3 dw = (aim - diveDollSpin) * 0.35f;
-        if (diveDollLying) { DiveDollRoll(dt); return; }
         dw = Vector3.ClampMagnitude(dw, 0.6f); // a little each frame
         if (dw.sqrMagnitude > 1e-4f) nm.Spin(hero.Body.transform, dw);
     }

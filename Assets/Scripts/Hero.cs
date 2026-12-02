@@ -282,6 +282,11 @@ public partial class Game
         }
         heroRb.isKinematic = false;
         heroRb.linearVelocity = heroVel + Vector3.up * (heroGround ? 0f : heroVy);
+        // his own body's box (HeroBody.cs) away now, not next frame: NM's next step had it inside his new ragdoll, a
+        // box at him, its hit's reaction on him (the dive crumpled at the take-off)
+        if (heroBoxOn && heroBoxWith != null && heroBoxOf != null)
+            try { heroBoxWith.UnregisterCar(heroBoxOf); } catch (System.Exception) { }
+        heroBoxOn = false;
         bool ok = nm.Ragdoll(owner, Vector3.zero);
         if (ok) Outfit(hero);
         else

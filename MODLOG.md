@@ -1035,3 +1035,11 @@ files (default.xex, the three exported files, the archives) are picked by the la
     at the aim, all within 100 degrees, none past 150; into the fed pose on Delirium, onto the drawn one animated);
     the fire button and crosshair up, firing any time, lying too.
 - 4d122a9 broke the build (DiveTime's call put between an if and its else in Game.Update); the user also wants no slow motion: both gone.
+- The user's video: at the take-off he crumpled forward where he stood (no flight), then lay spread and spun over and
+  over. Checked the SDK offline (default.xex staged again; /tmp/ft/ft2.c): stopAllBehaviours + nm_agent_hold("fb",
+  15, 1, 1) + nm_agent_follow("fb", 1) holds a recorded pose to 3-7 degrees on the floor and in the air (relaxed:
+  27-47, TaskNMPose alone: 21-29): the follow works. Two bugs of mine: (1) the hero's own body box (HeroBody.cs, a
+  mover on his mover, knocking down) went away only next frame, after NM's first step with it inside his new
+  ragdoll: a box hit and its reaction (the crumple); now HeroRagdoll drops it at once. (2) The lying roll read his
+  chest after the dive's pose was written over his bones (the pose's own roll, not NM's): it spun him on noise; now
+  it reads NM's body first.
