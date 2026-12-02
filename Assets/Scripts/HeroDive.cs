@@ -532,27 +532,11 @@ public partial class Game
     }
 }
 
-// Max Payne 3's shootdodge, as near as this goes: time slows while he flies (back to the game's speed lying or hit),
-// his gun on where you look the whole dive (both arms turned at it, flying and lying; the fire button up and the
+// Max Payne 3's shootdodge, as near as this goes (no slow motion: the user didn't want it): his gun on where you look the whole dive (both arms turned at it, flying and lying; the fire button up and the
 // crosshair on), firing any time.
 public partial class Game
 {
-    float diveSlow = 1f;
-    const float kDiveSlow = 0.35f;
-
-    bool DiveFlying => (heroDiving && diveLandT < 0f) || (diveDoll && !diveDollLying);
     bool DiveArmed => (heroDiving || diveDoll) && !kGuns[weapon % kGuns.Length].Fists;
-
-    // Each frame (Game.Update): the slow motion eased in and out (in real time); the game's own speed under it.
-    void DiveTime()
-    {
-        float want = DiveFlying && hero != null && !hero.Killed ? kDiveSlow : 1f;
-        if (want >= 1f && diveSlow >= 1f) return;
-        float k = 1f - Mathf.Exp(-(want < diveSlow ? 9f : 4f) * Time.unscaledDeltaTime);
-        diveSlow = Mathf.Lerp(diveSlow, want, k);
-        if (Mathf.Abs(diveSlow - want) < 0.01f) diveSlow = want;
-        Time.timeScale = paused ? 0f : speed * diveSlow;
-    }
 
     void DiveFire()
     {

@@ -1034,3 +1034,4 @@ files (default.xex, the three exported files, the archives) are picked by the la
     speed), back lying or hit; the gun on where you look the whole dive (each upper arm turned so its hand points
     at the aim, all within 100 degrees, none past 150; into the fed pose on Delirium, onto the drawn one animated);
     the fire button and crosshair up, firing any time, lying too.
+- 4d122a9 broke the build (DiveTime's call put between an if and its else in Game.Update); the user also wants no slow motion: both gone.
