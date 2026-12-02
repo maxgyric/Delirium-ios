@@ -743,10 +743,10 @@ public partial class Game : MonoBehaviour
             return;
         }
         if (m.Killed || st.Dead || st.Velocity.y > -5.5f) return;
-        // (the hero's dive, played by his ragdoll: a long flight's drop is still the dive; only a real height's fall)
-        bool diving = m.Hero && diveDoll;
-        if (diving && st.Velocity.y > -9f) return;
-        if (Physics.Raycast(m.Body.Hips.position, Vector3.down, diving ? 4f : 2.5f)) return; // nearly down already
+        // (the hero's dive, played by his ragdoll: never a high fall in the air, however high: the user. Landing from
+        // high lets the pose go: HeroDive.cs)
+        if (m.Hero && diveDoll) return;
+        if (Physics.Raycast(m.Body.Hips.position, Vector3.down, 2.5f)) return; // nearly down already
         if (Tumble(m.Body.transform, st.Velocity))
         {
             m.HighFalling = true;

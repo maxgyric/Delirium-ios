@@ -1010,3 +1010,4 @@ files (default.xex, the three exported files, the archives) are picked by the la
   (EMA 0.3), 5 rad/s per radian of gap at most 5, 0.35 of the difference a frame, at most 0.6 rad/s, a 5 degree dead
   zone; the hard hit needs over 4.5 m/s lost in 0.1 s from over 4.5; the high fall for the diving hero only past
   9 m/s down with no floor 4 m under; touching down from over 8.5 m/s down lets the pose go (Balance).
+- The user: diving from a great height must never turn into the falling ragdoll in the air: Falling() skips the diving hero altogether (landing from over 8.5 m/s still lets the pose go).
