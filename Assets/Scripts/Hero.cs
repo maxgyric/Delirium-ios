@@ -22,6 +22,7 @@ public partial class Game
     GtaAnim.Clip hCur, hCurB, hPrev, hPrevB;
     float hCurW, hPrevW, hPhase, hPrevPhase, hRate, hPrevRate, hFade, hUpper, hPhaseSet = -1f;
     float hFadeLen = 0.3f, hNextFade;     // this cross-fade's length; the next one's when it isn't the usual
+    bool hFadeSmooth, hFadeSmoothNow;     // the next cross-fade eased in and out (the dive's); this one's
     GtaAnim.Frame[] fA, fB, fC;
     int[] upperBones, bendBones;
     // from a ragdoll back onto the clips: the pose he was in, faded out
@@ -768,6 +769,8 @@ public partial class Game
             hFade = hPrev != null ? 1f : 0f;
             hFadeLen = hNextFade > 0f ? hNextFade : GtaAnim.V ? 0.3f : 0.2f;
             hNextFade = 0f;
+            hFadeSmoothNow = hFadeSmooth;
+            hFadeSmooth = false;
             bool cyclic = c != null && hCur != null && !OneShot(c) && !OneShot(hCur);
             if (!cyclic) hPhase = 0f;
         }
@@ -809,7 +812,7 @@ public partial class Game
         if (hFade > 0f && hPrev != null && GtaAnim.Pose(hPrev, GtaAnim.At(hPrev, hPrevPhase), fC))
         {
             if (hPrevB != null && hPrevW > 0f && GtaAnim.Pose(hPrevB, GtaAnim.At(hPrevB, hPrevPhase), fB)) GtaAnim.Blend(fC, fB, hPrevW);
-            GtaAnim.Blend(fA, fC, hFade);
+            GtaAnim.Blend(fA, fC, hFadeSmoothNow ? hFade * hFade * (3f - 2f * hFade) : hFade);
         }
         body.Apply(fA, drawPos, heroYaw);
         // GTA V's lean into a turn: the faster he goes and the harder he turns, the more (about his feet)

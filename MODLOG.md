@@ -975,3 +975,6 @@ files (default.xex, the three exported files, the archives) are picked by the la
   ragdolls in the map's scene; now to any over the map. (3) Read round itself, a ragdoll shared a world only within
   5 m of where that world was made: now it joins any world with a ragdoll within 6 m of it now, the level round it
   added.
+- The user (screenshot): "much better", but he dives on his back; wanted the other way. The camera straight ahead
+  now lies him on his belly (the addon's middle_belly), turned 90 on his side, 180 on his back. And he snapped into
+  the pose: the dive's cross-fade is 0.38 s now (was 0.12), eased in and out (smoothstep; others stay linear).

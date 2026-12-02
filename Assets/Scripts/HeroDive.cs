@@ -43,7 +43,8 @@ public partial class Game
         diveRoll = 0f;
         mel = null;
         act = null;
-        hNextFade = 0.12f; // (into the dive's pose quickly: it's a throw, not a step)
+        hNextFade = 0.38f; // (into the dive's pose over the take-off, eased: it snapped in at 0.12 s)
+        hFadeSmooth = true;
         heroJumped = true;
         hJumpReq = false;
         // a lying man's mover: low (no ceiling stops his flight that wouldn't stop him)
@@ -210,7 +211,9 @@ public partial class Game
         var gun = kGuns[weapon % kGuns.Length];
         int p = !gun.Fists && !gun.Long ? 1 : 0;
         int baseI = diveWay * 4;
-        float r = diveRoll, a = Mathf.Abs(r);
+        // the camera straight ahead: on his belly, face down (the user: not on his back); turned 90: on his side, 180:
+        // on his back (the addon's middle)
+        float r = diveRoll, a = 180f - Mathf.Abs(r);
         int side = r > 0f ? 2 : 1; // looking left: on his right side (his chest to the left); right: on his left
         GtaAnim.Clip c;
         if (a <= 90f) { c = GtaAnim.Dive[p, baseI]; b = GtaAnim.Dive[p, baseI + side]; w = a / 90f; }
