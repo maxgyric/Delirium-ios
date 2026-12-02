@@ -253,7 +253,11 @@ public partial class Game
     GtaAnim.Frame[] dA, dB, dC, dS;
     readonly System.Collections.Generic.List<(float t, Vector3 v)> diveDollVels = new System.Collections.Generic.List<(float, Vector3)>();
     static readonly string[] kDiveTouch = { "Head", "LeftHand", "RightHand", "LeftFoot", "RightFoot", "LeftLeg", "RightLeg" };
-    const float kDiveFlyStiff = 11f, kDiveLieStiff = 7f; // his joints' floor flying (the pose held) and lying (they give)
+    // his joints' floor flying and lying, and how much of gravity they hold off (the user: plainly the animation, flying
+    // and lying both; lying a little give: an arm over an edge hangs some)
+    const float kDiveFlyStiff = 15f, kDiveLieStiff = 12f, kDiveFlyGrav = 1f, kDiveLieGrav = 0.6f;
+    Vector3 diveDollSpin;   // his turn as his hips have it, smoothed (the steering's own measure: raw, it shook him)
+    float diveDollFallV;    // his speed down before touching (a landing from high lets the pose go)
 
     // A part of his drawn body (head, hands, feet, knees) in the level: what the low mover can't feel
     bool DiveTouching()
@@ -297,7 +301,9 @@ public partial class Game
         diveDollT = diveDollAirT = 0f;
         diveDollVels.Clear();
         nm.React(owner, "stopAllBehaviours");
-        nm.HoldJoints(owner, "fb", kDiveFlyStiff, 1f, 0.5f);
+        nm.HoldJoints(owner, "fb", kDiveFlyStiff, 1f, kDiveFlyGrav);
+        diveDollSpin = Vector3.zero;
+        diveDollFallV = 0f;
         nm.FollowPose(owner, "fb", 1f);
         DiveDollFeed(nm.State(owner), 0f);
         Debug.Log("[Hero] the dive on Delirium: " + why);
@@ -343,8 +349,11 @@ public partial class Game
         off.ToAngleAxis(out float e, out Vector3 eax);
         if (e > 180f) e -= 360f;
         Vector3 gap = float.IsNaN(eax.x) || float.IsInfinity(eax.x) ? Vector3.zero : eax * (e * Mathf.Deg2Rad);
-        Vector3 aim = Vector3.ClampMagnitude(gap * 7f, 7f); // rad/s: 90 degrees off, turning at about 7
-        Vector3 dw = aim - has;
+        // (smoothed, a part of the gap a frame: all at once each frame it shook him)
+        diveDollSpin = Vector3.Lerp(diveDollSpin, has, 0.3f);
+        if (gap.magnitude < 5f * Mathf.Deg2Rad) gap = Vector3.zero;
+        Vector3 aim = Vector3.ClampMagnitude(gap * 5f, 5f); // rad/s: 90 degrees off, turning at about 5
+        Vector3 dw = (aim - diveDollSpin) * 0.35f;
         if (diveDollLying)
         {
             var body = hero.Body;
@@ -353,9 +362,9 @@ public partial class Game
             Vector3 len = (head.position - body.Hips.position).normalized;
             if (Mathf.Abs(len.y) > 0.8f) return; // (head up or down: no length to roll about)
             dw = Vector3.Project(dw, len) * 0.7f;
-            if (Mathf.Abs(Vector3.Dot(gap, len)) < 0.2f && Mathf.Abs(Vector3.Dot(has, len)) < 0.5f) return;
+            if (Mathf.Abs(Vector3.Dot(gap, len)) < 0.2f && Mathf.Abs(Vector3.Dot(diveDollSpin, len)) < 0.5f) return;
         }
-        dw = Vector3.ClampMagnitude(dw, 1.2f); // a little each frame
+        dw = Vector3.ClampMagnitude(dw, 0.6f); // a little each frame
         if (dw.sqrMagnitude > 1e-4f) nm.Spin(hero.Body.transform, dw);
     }
 
@@ -380,7 +389,12 @@ public partial class Game
     {
         if (!diveDoll) return false;
         var owner = hero.Body.transform;
-        if (hero.Killed || st.Dead || st.InWater || hero.HighFalling) { DiveDollStop(); return false; }
+        if (hero.Killed || st.Dead || st.InWater || hero.HighFalling)
+        {
+            Debug.Log("[Hero] the dive let go: " + (hero.Killed || st.Dead ? "dead" : st.InWater ? "water" : "a high fall"));
+            DiveDollStop();
+            return false;
+        }
         diveDollT += dt;
         heroPos = Feet(hero);
         Vector3 flat = new Vector3(st.Velocity.x, 0f, st.Velocity.z);
@@ -388,7 +402,7 @@ public partial class Game
         diveDollVels.Add((Time.time, flat));
         while (diveDollVels.Count > 2 && Time.time - diveDollVels[1].t >= 0.1f) diveDollVels.RemoveAt(0);
         var old = diveDollVels[0].v;
-        if (diveDollT > 0.05f && old.magnitude - flat.magnitude > 3f && (old - flat).magnitude > 3f)
+        if (diveDollT > 0.05f && old.magnitude > 4.5f && old.magnitude - flat.magnitude > 4.5f && (old - flat).magnitude > 4.5f)
         {
             Debug.Log($"[Hero] the dive hit something hard ({old.magnitude:F1} to {flat.magnitude:F1} m/s)");
             DiveDollStop();
@@ -415,11 +429,21 @@ public partial class Game
         bool touching = false;
         if (st.Contacts != null) foreach (int k in st.Contacts) if (k != 0) { touching = true; break; }
         diveDollAirT = touching ? 0f : diveDollAirT + dt;
+        if (!touching) diveDollFallV = Mathf.Min(st.Velocity.y, 0f);
         bool lying = diveDollLying ? diveDollAirT < 0.25f : touching && diveDollT > 0.15f;
         if (lying != diveDollLying)
         {
+            // down from high (over about 3.5 m: 8.5 m/s): the pose goes, his own physics
+            if (lying && diveDollFallV < -8.5f)
+            {
+                Debug.Log($"[Hero] the dive came down from high ({-diveDollFallV:F1} m/s)");
+                DiveDollStop();
+                nm.Balance(owner);
+                Play(Sfx.Land, heroPos, 1f);
+                return false;
+            }
             diveDollLying = lying;
-            nm.HoldJoints(owner, "fb", lying ? kDiveLieStiff : kDiveFlyStiff, 1f, lying ? 0.15f : 0.5f);
+            nm.HoldJoints(owner, "fb", lying ? kDiveLieStiff : kDiveFlyStiff, 1f, lying ? kDiveLieGrav : kDiveFlyGrav);
             if (lying) Play(Sfx.Land, heroPos, 0.8f);
         }
         // his roll: the camera's, as in the air

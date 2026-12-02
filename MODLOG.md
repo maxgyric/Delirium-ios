@@ -1002,3 +1002,11 @@ files (default.xex, the three exported files, the archives) are picked by the la
   his length (the camera's roll). A hostile on clips within 0.6 m ahead is ragdolled for him to meet. A hard hit
   drops hold and follow and starts Balance.
 - iOS build: the ipa job failed twice with GitHub's 'not acquired by Runner' (arm64 Macs' capacity): it runs on macos-15-intel now.
+- The user: (1) landing went plain ragdoll (lying at stiffness 7, gravity 0.15 slumped like one; the hard-hit test may
+  have fired on touch-down) - he must lie and roll, physics-driven, plain only from high; (2) he shook flying (the
+  spin steering set his turn rate from the raw hips each frame); (3) a longer flight went plain (the sandbox's high
+  fall: 5.5 m/s down with no floor 2.5 m under his hips; DiveDollUpdate let go on HighFalling); (4) the animation
+  should show plainly. Now: hold 15 flying (gravity held off fully) / 12 lying (0.6); steering by the smoothed turn
+  (EMA 0.3), 5 rad/s per radian of gap at most 5, 0.35 of the difference a frame, at most 0.6 rad/s, a 5 degree dead
+  zone; the hard hit needs over 4.5 m/s lost in 0.1 s from over 4.5; the high fall for the diving hero only past
+  9 m/s down with no floor 4 m under; touching down from over 8.5 m/s down lets the pose go (Balance).
