@@ -346,7 +346,8 @@ public partial class Game
         if (heroMode != 0)
         {
             var st = nm.State(owner);
-            if (!st.Ragdolled) return;
+            if (!st.Ragdolled) { if (diveDoll) DiveDollStop(); return; }
+            if (DiveDollUpdate(st, dt)) return; // (diving on Delirium: HeroDive.cs)
             heroPos = Feet(hero);
             // knocked into deep water: floating a while, then swimming (Water.cs)
             if (heroMode == 1 && st.InWater && !hero.Killed && !st.Dead)
@@ -814,6 +815,7 @@ public partial class Game
             if (hPrevB != null && hPrevW > 0f && GtaAnim.Pose(hPrevB, GtaAnim.At(hPrevB, hPrevPhase), fB)) GtaAnim.Blend(fC, fB, hPrevW);
             GtaAnim.Blend(fA, fC, hFadeSmoothNow ? hFade * hFade * (3f - 2f * hFade) : hFade);
         }
+        if (heroDiving && diveLandT < 0f) DiveArc(fA); // (his flight's arc: head up rising, down falling: HeroDive.cs)
         body.Apply(fA, drawPos, heroYaw);
         // GTA V's lean into a turn: the faster he goes and the harder he turns, the more (about his feet)
         {
@@ -1223,7 +1225,7 @@ public partial class Game
                 else if (useTarget != null && Vector2.Distance(f.Pos, BtnUse(w, h)) < kBtnR + 6f) UseNow(); // a map's button, a door
                 else if (BikeTap(f.Pos, f.Id, w, h)) { } // Ride, Off (Gas and Brake are Jump's and Sprint's places)
                 else if (Vector2.Distance(f.Pos, BtnJump(w, h)) < kBtnR + 6f) { hJumpReq = true; hJumpId = f.Id; }
-                else if (GtaAnim.DiveOk && heroMode == 0 && Vector2.Distance(f.Pos, BtnDive(w, h)) < kDiveR + 6f) DivePress(); // (HeroDive.cs)
+                else if (GtaAnim.DiveOk && (heroMode == 0 || diveDoll) && Vector2.Distance(f.Pos, BtnDive(w, h)) < kDiveR + 6f) DivePress(); // (HeroDive.cs)
                 else if (Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f)
                 {
                     // (fists: Punch is here, on the right; a gun: Aim)
@@ -1322,7 +1324,7 @@ public partial class Game
         if (heroNoclip) Disc(BtnDrunk(w, h), kBtnR, hDownId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Down");
         else Disc(BtnDrunk(w, h), kBtnR, heroDrunk ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Drunk");
         // Dive (the dive addon's, when you have it: HeroDive.cs), small, above Drunk
-        if (GtaAnim.DiveOk && heroMode == 0) Disc(BtnDive(w, h), kDiveR, heroDiving ? lit : knob * new Color(1f, 1f, 1f, 0.5f), heroDiving && diveLandT >= 0f ? "Get up" : "Dive");
+        if (GtaAnim.DiveOk && (heroMode == 0 || diveDoll)) Disc(BtnDive(w, h), kDiveR, heroDiving || diveDoll ? lit : knob * new Color(1f, 1f, 1f, 0.5f), heroDiving && diveLandT >= 0f || diveDoll ? "Get up" : "Dive");
         if (heroAim)
         {
             Disc(BtnFire(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, 0.6f), "Fire");

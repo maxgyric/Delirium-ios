@@ -978,3 +978,16 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - The user (screenshot): "much better", but he dives on his back; wanted the other way. The camera straight ahead
   now lies him on his belly (the addon's middle_belly), turned 90 on his side, 180 on his back. And he snapped into
   the pose: the dive's cross-fade is 0.38 s now (was 0.12), eased in and out (smoothstep; others stay linear).
+- The user's video (dived along the floor into a bench's side: he lay with his head in it, no hit; "wooden"; can it be
+  procedural: chest in the air with the legs on the ground tips him off, an arm over an edge hangs?). The addon has
+  nothing more: 8 still dives (4 ways, rifle / pistol) rolled by omni_roll, 2 prone aim layers (the .gma's other
+  models are first-person hands); in GMod it's as still, an ACT_LAND gesture at the end. So:
+  - The dive on Delirium (HeroDive.cs DiveDoll): once his body touches anything (landing; a foot, hand, knee or his
+    head inside the level: OverlapSphere at those bones; the mover's side at an edge) NM has him with TaskNMPose
+    (nm.Pose: his muscles hold the addon's pose, fed onto the bones each frame before the bridge's Feed, rolled with
+    the camera), gravity, friction and what he lies on doing the rest. He turns about his length toward the camera's
+    roll (nm.Spin by the gap from the chest's way, damped by its rate); his speed along the ground halved by over
+    3 m/s within 0.1 s is a hard hit: Balance, his own reactions. Lying, no auto get-up: the stick, Jump, Sprint or
+    Get up start GTA IV's get-up from the ragdoll (BeginRise). The animated landing stays for when Delirium refuses him.
+  - The flight follows its arc (DiveArc): the pose turned about the pelvis, the leading end up rising and down
+    falling (0.6 of the path's angle, -35..30 degrees), eased in over the take-off.
