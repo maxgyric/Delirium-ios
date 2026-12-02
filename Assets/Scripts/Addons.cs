@@ -197,6 +197,7 @@ public partial class Game
         Debug.Log("[Sandbox] GMod folder: " + path);
         filesNote = "GMod folder: " + path + ". Its addons are being read (each once).";
         RefreshFiles();
+        GtaAnim.DiveLookAgain(new[] { gmodDir, ModsDir(), Application.persistentDataPath }); // (the dive addon there?)
     }
 
     void GmodFolderUi()

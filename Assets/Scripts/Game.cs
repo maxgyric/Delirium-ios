@@ -450,6 +450,9 @@ public partial class Game : MonoBehaviour
     void StartClips()
     {
         string exeDir = Directory.Exists(gameExe) ? gameExe : Path.GetDirectoryName(gameExe);
+        // (the dive addon is looked for in your GMod folder and the mods folder: GtaDive.cs)
+        GtaAnim.DiveRoots = new[] { gmodDir, ModsDir(), Application.persistentDataPath };
+        GtaAnim.CacheDir = Application.temporaryCachePath;
         GtaAnim.Load(new[] { exeDir, @"D:\delirium repo\delirium-playroom\game", Application.persistentDataPath });
         // the guns: Delirium's table (reaction set : push : damage : pellets : ms between shots : clip : accuracy : range)
         weapons = new string[kGuns.Length];
@@ -584,6 +587,7 @@ public partial class Game : MonoBehaviour
     {
         Drop();
         wounds.Clear(); // (their bleeding stops with it)
+        DiveEnd();
         foreach (var b in bots) BotReset(b);
         foreach (var m in men)
         {

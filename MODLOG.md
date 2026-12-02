@@ -905,3 +905,24 @@ files (default.xex, the three exported files, the archives) are picked by the la
   dictionary too (the clip data's `from = "....ycd"`, now read from every lib_male_*.lua, as every male_*.mdl is):
   swimming clips are those from a swimming dictionary (else named so), never a ladder's, climb's, dive's or a
   start, stop, turn or exit; the log lists them all with their dictionaries.
+
+## Diving: the "Spinning Diving and Creepy Creeping" addon (Workshop 3795833483)
+- The user's .gma (unpacked here only to read it, deleted after): OmniMovement's dive + qProne. Lua: Dive (sprint and
+  a direction, or in the air) jumps him (jump power + 76 units/s up; in the air only the push), lying in a pose
+  chosen by the way he dives (forward / back / left / right of where he looks) and by holdtype (pistol or not), its
+  `omni_roll` pose parameter = eye yaw less the dive's yaw (the "spinning"); the landing keeps him prone 0.5 s, then
+  he lies until he moves or stands. Its animations: models/player/wiltos/anim_extension_omnimovement.mdl (GMod's
+  ValveBiped), 32 one-frame poses: {forward, backward, left, right} x {middle, left_side, right_side, middle_belly}
+  x {rifle, pistol} (read with native/anim's examples/mdlinfo and mdlpose: middle = on his back looking ahead,
+  right_side = chest to the left (+roll, looking left), left_side = chest to the right, belly = face down; the
+  pelvis 15 cm over the origin). The VManip first-person hands and qProne's prone clips (another addon) aren't used.
+- dv_add (native/anim): another .mdl beside Grand Theft Gmod's, its bones onto the addon's by name, every animation
+  also as "<prefix><name>" (omni_forward_middle). GtaDive.cs finds the file loose or inside its .gma (dgma_file) in
+  your GMod folder / mods / the app's folder (a .gma named like it first, then small ones; the one found remembered),
+  on a thread of its own, and loads the 32 poses.
+- HeroDive.cs: Dive (a small button above Drunk; C / Left Ctrl) dives where the stick points (aiming: four ways from
+  your aim), at least 5 m/s, 4.2 m/s up (in the air +1.9). He flies in the pose, rolled with your aim (two poses
+  blended); his mover is low while he lies. Hitting a wall (a sphere cast for his head ahead of his mover too), an
+  edge, something over him, a man (MeleeHit on him) or the ground at over 8 m/s: Delirium (Knock) with his speed.
+  A clean landing slides to a stop; after 0.5 s moving, jumping, sprinting or Dive ("Up") gets him up: a ragdoll
+  from where he lies with Down set, so Delirium's get-up runs at once. Into deep water: he swims.

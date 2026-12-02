@@ -781,6 +781,29 @@ pub unsafe extern "C" fn dv_clip(name: *const c_char) -> i32 {
     }
 }
 
+/// (Sandbox) Another model's animations beside Grand Theft Gmod's (`path`: a .mdl on GMod's ValveBiped skeleton, such
+/// as an addon's animation extension): its sequences, and each of its animations as "<prefix><animation name>" too
+/// (an extension's blend poses: omni_forward_middle), its bones put onto the addon's by name. After dv_open. How
+/// many sequences and animations it adds, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dv_add(path: *const c_char, prefix: *const c_char) -> i32 {
+    let text = |p: *const c_char| if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() };
+    let (path, prefix) = (text(path), text(prefix).to_ascii_lowercase());
+    let mut g = STATE_V.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(a) = g.as_mut() else { return fail("dv_add: call dv_open first") };
+    let mut m = match std::fs::read(&path).map_err(|e| e.to_string()).and_then(mdl::Mdl::read) {
+        Ok(m) => m,
+        Err(e) => return fail(&format!("dv_add {path}: {e}")),
+    };
+    let named: Vec<(String, usize)> = m.anims.iter().enumerate().map(|(i, x)| (format!("{prefix}{}", x.name.trim_start_matches('@').to_ascii_lowercase()), i)).collect();
+    for (n, i) in named {
+        m.seqs.entry(n).or_insert(i);
+    }
+    let n = m.seqs.len() as i32;
+    a.extra.push(m);
+    n
+}
+
 /// (Sandbox) Every GTA V clip's name (the models' sequences, lower case), a line each, a tab and the GTA V dictionary
 /// it came from when the clip data says ("swimming@swim.ycd"), into `out` (`cap` bytes, 0-terminated, cut short if
 /// it's small): the whole text's length, or -1.

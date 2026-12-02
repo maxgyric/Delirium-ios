@@ -295,6 +295,7 @@ public partial class Game
     // From the ragdoll (on his feet) back onto the clips: where he stands, facing his way, the pose faded over.
     void HeroTakeBack(Vector3 velocity)
     {
+        DiveEnd();
         mel = null; // (a blow he was throwing when he went down)
         var body = hero.Body;
         hHandPos = body.Hips.position;
@@ -410,6 +411,12 @@ public partial class Game
         if (climbing)
         {
             ClimbUpdate(dt);
+            Step(dt);
+            return;
+        }
+        if (DiveWalk(dt))
+        {
+            // diving (HeroDive.cs)
             Step(dt);
             return;
         }
@@ -648,6 +655,7 @@ public partial class Game
     void Knock(bool highFall)
     {
         if (heroMode != 0) return;
+        DiveEnd();
         act = null;
         ClimbStop();
         var owner = hero.Body.transform;
@@ -681,6 +689,8 @@ public partial class Game
             if (!heroAim) { rate = 1f / move[0].Dur; return move[0]; }
             speed = new Vector3(heroVel.x, 0f, heroVel.z).magnitude;
         }
+        // diving (HeroDive.cs): the dive addon's poses
+        if (heroDiving) return DiveClip(out rate, out b, out w);
         // swimming (Water.cs): GTA V's clips if the addon has them, else the fall's
         if (heroSwim && !climbing)
         {
@@ -778,7 +788,7 @@ public partial class Game
         hPrevPhase -= Mathf.Floor(hPrevPhase);
         hFade = Mathf.Max(0f, hFade - dt / Mathf.Max(hFadeLen, 0.01f));
         bool gunV = VGun() != null;
-        hUpper = Mathf.MoveTowards(hUpper, heroAim ? 1f : 0f, dt / (gunV && heroAim ? 0.1f : 0.18f));
+        hUpper = Mathf.MoveTowards(hUpper, heroAim && !heroDiving ? 1f : 0f, dt / (gunV && heroAim ? 0.1f : 0.18f));
         AimClock(dt);
     }
 
@@ -1210,6 +1220,7 @@ public partial class Game
                 else if (useTarget != null && Vector2.Distance(f.Pos, BtnUse(w, h)) < kBtnR + 6f) UseNow(); // a map's button, a door
                 else if (BikeTap(f.Pos, f.Id, w, h)) { } // Ride, Off (Gas and Brake are Jump's and Sprint's places)
                 else if (Vector2.Distance(f.Pos, BtnJump(w, h)) < kBtnR + 6f) { hJumpReq = true; hJumpId = f.Id; }
+                else if (GtaAnim.DiveOk && heroMode == 0 && Vector2.Distance(f.Pos, BtnDive(w, h)) < kDiveR + 6f) DivePress(); // (HeroDive.cs)
                 else if (Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f)
                 {
                     // (fists: Punch is here, on the right; a gun: Aim)
@@ -1248,6 +1259,7 @@ public partial class Game
         if (keys.sqrMagnitude > 0f) hStick = keys.normalized * (Input.GetKey(KeyCode.LeftAlt) ? 0.5f : 1f);
         if (Input.GetKeyDown(KeyCode.Space)) hJumpReq = true;
         if (Input.GetKeyDown(KeyCode.J)) ToggleDrunk();
+        if (Input.GetKeyDown(KeyCode.C) || Input.GetKeyDown(KeyCode.LeftControl)) DivePress();
         if (Input.GetKeyDown(KeyCode.N)) ToggleNoclip();
         if (Input.GetKeyDown(KeyCode.E)) { if (riding) BikeOff(false); else if (NearBike()) BikeOn(); }
         // the right mouse button aims (on a phone Unity calls a second finger the right button: not that)
@@ -1306,6 +1318,8 @@ public partial class Game
         if (useTarget != null && !riding) Disc(BtnUse(w, h), kBtnR, new Color(1f, 0.85f, 0.3f, 0.7f), "Use");
         if (heroNoclip) Disc(BtnDrunk(w, h), kBtnR, hDownId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Down");
         else Disc(BtnDrunk(w, h), kBtnR, heroDrunk ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Drunk");
+        // Dive (the dive addon's, when you have it: HeroDive.cs), small, above Drunk
+        if (GtaAnim.DiveOk && heroMode == 0) Disc(BtnDive(w, h), kDiveR, heroDiving ? lit : knob * new Color(1f, 1f, 1f, 0.5f), heroDiving && diveLandT >= 0f ? "Up" : "Dive");
         if (heroAim)
         {
             Disc(BtnFire(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, 0.6f), "Fire");
