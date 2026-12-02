@@ -656,20 +656,30 @@ fn extra_onto(m: &mdl::Mdl, x: &mdl::Mdl, ai: usize, a: &mut anim::Animation) ->
         world(&parents, &local)
     };
     let x_parents: Vec<Option<usize>> = x.bones.iter().map(|b| b.parent).collect();
-    // the bones whose parent differs: (x bone, main bone, main parent)
+    let x_rest: Vec<Frame> = {
+        let local: Vec<Frame> = x.bones.iter().map(|b| (b.pos, b.quat)).collect();
+        world(&x_parents, &local)
+    };
+    // the two models' own spaces: the turn from the other's to the addon's, by their pelvis at rest (an animation
+    // extension faces +X as GMod's models do; the addon's keeps GTA V's own way: the dive lay across his way)
+    let turn = x.bones.iter().position(|b| b.name.to_ascii_lowercase().ends_with("pelvis"))
+        .and_then(|xp| by_name(&x.bones[xp].name).map(|mp| (main_rest[mp].1 * x_rest[xp].1.inverse()).normalize()))
+        .unwrap_or(Quat::IDENTITY);
+    let turned = turn.angle_between(Quat::IDENTITY) > 0.02;
+    // the bones whose parent differs (or every root's, the spaces turned): (x bone, main bone, main parent)
     let mut refit: Vec<(usize, usize, Option<usize>)> = vec![];
     for (xb, bone) in x.bones.iter().enumerate() {
         let Some(mb) = by_name(&bone.name) else { continue };
         let xp = bone.parent.map(|p| x.bones[p].name.to_ascii_lowercase());
         let mp = m.bones[mb].parent.map(|p| m.bones[p].name.to_ascii_lowercase());
-        if xp != mp { refit.push((xb, mb, m.bones[mb].parent)); }
+        if xp != mp || (turned && bone.parent.is_none()) { refit.push((xb, mb, m.bones[mb].parent)); }
     }
     if !refit.is_empty() {
         let frames = x.anims[ai].frames;
         for f in 0..frames {
             let w = world(&x_parents, &x.frame(ai, f)?);
             for &(xb, _, mp) in &refit {
-                let (pos, rot) = w[xb];
+                let (pos, rot) = (turn * w[xb].0, (turn * w[xb].1).normalize());
                 let local = match mp {
                     Some(p) => {
                         let inv = main_rest[p].1.inverse();

@@ -101,8 +101,10 @@ public partial class Game
         diveT += dt;
         // his roll with where you look (the addon's omni_roll: eye yaw less the dive's, + looking left): the camera's,
         // aiming or not
-        // (the user: it turned the wrong ways with the first sign)
-        float roll = Mathf.DeltaAngle(diveYaw, hCamYaw);
+        // (as the addon's poses have it: looking left he lies on his right side, chest to the left. The user saw it
+        // turn the wrong ways, either sign: the pose lay across his way, the addon's model space turned from GMod's;
+        // extra_onto turns it now)
+        float roll = -Mathf.DeltaAngle(diveYaw, hCamYaw);
         diveRoll = Mathf.LerpAngle(diveRoll, roll, 1f - Mathf.Exp(-12f * dt));
         // into deep water: he swims (Water.cs)
         float lvl = WaterLevel(heroPos + Vector3.up * 0.3f, 1f, 30f);

@@ -952,3 +952,8 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - The user's video (frames at 10 fps): pressing Dive while running, he jumped upright in GTA V's take-off and lay
   flat only on landing: Dive had been refused (CanDive wanted no GTA V start / stop / turn clip playing, and running
   one nearly always is), the second press came late. Now a dive cuts those short; its pose fades in over 0.12 s.
+- "He lies the wrong way, always, and rolls the wrong ways" (video: dived away from the camera, he lay across it,
+  head to the left). The extension's poses are in GMod's model space (facing +X); Grand Theft Gmod's model keeps
+  another (GTA V's facing). extra_onto now turns the other model's root frames by the turn between the two pelvises at
+  rest (when it isn't nil) before re-expressing them. The roll's sign back to the one the poses say (looking left:
+  on his right side); the flip had been a guess against the turned pose.
