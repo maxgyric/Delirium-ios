@@ -991,3 +991,13 @@ files (default.xex, the three exported files, the archives) are picked by the la
     Get up start GTA IV's get-up from the ragdoll (BeginRise). The animated landing stays for when Delirium refuses him.
   - The flight follows its arc (DiveArc): the pose turned about the pelvis, the leading end up rising and down
     falling (0.6 of the path's angle, -35..30 degrees), eased in over the take-off.
+- The user: landing it went plain ragdoll (TaskNMPose's stopAllBehaviours + setStiffness are sent once; the
+  balancer's fall, catchFall and the extra reactions set every joint after: the pose was lost). Idea: the dive's
+  animation played by the ragdoll (physics-driven animation), the floor met by physics, a hit to the usual physics.
+  Now: 0.12 s into the flight NM has him; per agent nm_agent_hold ("fb", 11 flying / 7 lying, damping 1, gravity
+  0.5 / 0.15: a floor under the behaviours' tone) and nm_agent_follow ("fb", 1: the joints aimed at the fed pose after
+  the behaviours) (bridge: HoldJoints, FollowPose); the take-off's last drawn pose fades into the dive's over 0.3 s;
+  the arc from his centre's velocity; his whole body turned toward the pose's root turn by nm.Spin each frame (gap
+  x 7 rad/s, at most 7, less the turn he has from his hips last frame, at most 1.2 rad/s a frame), lying only about
+  his length (the camera's roll). A hostile on clips within 0.6 m ahead is ragdolled for him to meet. A hard hit
+  drops hold and follow and starts Balance.

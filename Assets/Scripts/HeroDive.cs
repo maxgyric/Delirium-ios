@@ -159,8 +159,8 @@ public partial class Game
                     return true;
                 }
             }
-            // a foot, a hand, his head or a knee in something (a bench he flies over, the floor he skims): his body's
-            if (diveT > 0.2f && DiveTouching() && DiveDoll("a part of him touched something")) return true;
+            // a moment into the flight (off the ground): Delirium's, the pose driving him
+            if (diveT > 0.12f && DiveDoll("in the air")) return true;
             var flags = cc.Move(v * dt);
             heroPos = cc.transform.position;
             bool down = (flags & CollisionFlags.Below) != 0 && heroVy < 0f && diveT > 0.1f;
@@ -235,20 +235,25 @@ public partial class Game
     const float kDiveR = 30f;
 }
 
-// The dive on Delirium (the user: "procedural": his chest over a bench with his legs on the floor tips him off it, an
-// arm over an edge hangs): once his body touches anything (he lands, a foot or a hand catches a box or the floor, he
-// slides into a wall) NM has him, his muscles holding the addon's pose (TaskNMPose, the pose fed every frame as the
-// camera rolls him) and gravity, friction and what he lies on doing the rest. He rolls with the camera (a spin about
-// his length, helped toward where the camera says); a hard hit (his speed gone at once: a wall, a man) lets the pose
-// go to his own reactions; he lies there till you move, jump, sprint or press Get up: GTA IV's get-up from the ragdoll.
+// The dive on Delirium, physics-driven (the user: "the animation in the ragdoll, still looking like the animation,
+// meeting the floor by physics; a hit: our usual physics"): a moment into the flight NM has him, his joints held
+// stiff (nm_agent_hold, a floor under whatever the behaviours set) and aimed at the addon's pose fed every frame
+// (nm_agent_follow, after the behaviours), the take-off's pose fading into it, rolled with the camera, his body
+// following its arc. His whole body is turned toward the pose's own turn (a spin about his centre of mass each frame,
+// by the gap, less what he already turns): in the air all of it, lying only about his length (the camera's roll),
+// the ground having the rest. Touching down his joints soften (an arm over an edge hangs, a leg off a bench drops,
+// his chest over it with his legs on the floor tips him off). A hard hit (his speed along the ground gone at once: a
+// wall, a man) lets go: his own reactions (Balance). He lies till you move, jump, sprint or press Get up: GTA IV's
+// get-up from the ragdoll.
 public partial class Game
 {
-    bool diveDoll;
-    float diveDollT;
-    Vector3 diveDollPrevChest;
-    GtaAnim.Frame[] dA, dB;
+    bool diveDoll, diveDollLying, diveDollPrevSet;
+    float diveDollT, diveDollAirT, diveArc;
+    Quaternion diveDollPrevHips;
+    GtaAnim.Frame[] dA, dB, dC, dS;
     readonly System.Collections.Generic.List<(float t, Vector3 v)> diveDollVels = new System.Collections.Generic.List<(float, Vector3)>();
     static readonly string[] kDiveTouch = { "Head", "LeftHand", "RightHand", "LeftFoot", "RightFoot", "LeftLeg", "RightLeg" };
+    const float kDiveFlyStiff = 11f, kDiveLieStiff = 7f; // his joints' floor flying (the pose held) and lying (they give)
 
     // A part of his drawn body (head, hands, feet, knees) in the level: what the low mover can't feel
     bool DiveTouching()
@@ -268,45 +273,104 @@ public partial class Game
         return false;
     }
 
-    // Into NM holding the pose; false when Delirium wouldn't take him (the old way then).
+    // Into NM, the pose driving him; false when Delirium wouldn't take him (the animated dive goes on then).
     bool DiveDoll(string why)
     {
         if (heroMode != 0 || hero == null) return false;
         var owner = hero.Body.transform;
+        int n = Mannequin.BoneCount;
+        if (dA == null) { dA = new GtaAnim.Frame[n]; dB = new GtaAnim.Frame[n]; dC = new GtaAnim.Frame[n]; dS = new GtaAnim.Frame[n]; }
+        // the pose drawn last (the take-off's, part faded into the dive): the fade goes on from it
+        if (fA != null) System.Array.Copy(fA, dS, Mathf.Min(n, fA.Length));
+        else dS = null;
         DiveEnd();
         act = null;
         ClimbStop();
-        if (!HeroRagdoll()) return false;
+        if (!HeroRagdoll()) { if (dS == null) dS = new GtaAnim.Frame[n]; return false; }
+        if (dS == null) dS = new GtaAnim.Frame[n];
         heroMode = 1;
         heroAim = false;
         heroKnocked = 0f;
         diveDoll = true;
-        diveDollT = 0f;
+        diveDollLying = false;
+        diveDollPrevSet = false;
+        diveDollT = diveDollAirT = 0f;
         diveDollVels.Clear();
-        diveDollPrevChest = Vector3.zero;
-        DiveDollFeed();
-        nm.Pose(owner);
+        nm.React(owner, "stopAllBehaviours");
+        nm.HoldJoints(owner, "fb", kDiveFlyStiff, 1f, 0.5f);
+        nm.FollowPose(owner, "fb", 1f);
+        DiveDollFeed(nm.State(owner), 0f);
         Debug.Log("[Hero] the dive on Delirium: " + why);
         return true;
     }
 
-    // The addon's pose (rolled as the camera has it) on his bones for NM to aim his muscles at (Feed reads them in
-    // the bridge's LateUpdate; NM's pose is drawn over them after)
-    void DiveDollFeed()
+    // The pose he's driven to (the addon's, rolled as the camera has it, turned along his arc, faded in from the
+    // take-off's) onto his bones for the bridge's Feed (NM's pose is drawn over them after); his body turned toward it.
+    void DiveDollFeed(Delirium.Ragdoll.DeliriumRagdolls.DollState st, float dt)
     {
-        int n = Mannequin.BoneCount;
-        if (dA == null) { dA = new GtaAnim.Frame[n]; dB = new GtaAnim.Frame[n]; }
         var c = DiveClip(out _, out var b, out float w);
         if (c == null || !GtaAnim.Pose(c, 0f, dA)) return;
         if (b != null && w > 0f && GtaAnim.Pose(b, 0f, dB)) GtaAnim.Blend(dA, dB, w);
+        Vector3 v = st.Velocity, flat = new Vector3(v.x, 0f, v.z);
+        if (!diveDollLying) DiveArc(dA, flat, v.y, dt > 0f ? dt : Time.deltaTime);
+        float s = Mathf.Clamp01((diveDollT + 0.05f) / 0.3f);
+        s = s * s * (3f - 2f * s);
+        System.Array.Copy(dS, dC, dC.Length);
+        GtaAnim.Blend(dC, dA, s);
         var body = hero.Body;
+        Quaternion now = body.Hips.rotation; // NM's, drawn last frame
         Vector3 was = body.Hips.position;
-        body.Apply(dA, was, diveYaw);
+        body.Apply(dC, was, heroYaw);
         body.Hips.position = was;
+        if (dt > 0f) DiveDollSteer(now, body.Hips.rotation, dt);
     }
 
+    // His whole body turned toward the pose's turn: a spin about his centre of mass (Spin), by the gap, less the turn
+    // he has (from his hips last frame); lying, only about his length (his roll; the floor has the rest).
+    void DiveDollSteer(Quaternion now, Quaternion want, float dt)
+    {
+        Vector3 has = Vector3.zero;
+        if (diveDollPrevSet)
+        {
+            var turned = now * Quaternion.Inverse(diveDollPrevHips);
+            turned.ToAngleAxis(out float a, out Vector3 ax);
+            if (a > 180f) a -= 360f;
+            if (!float.IsNaN(ax.x) && !float.IsInfinity(ax.x)) has = ax * (a * Mathf.Deg2Rad / dt);
+        }
+        diveDollPrevHips = now;
+        diveDollPrevSet = true;
+        var off = want * Quaternion.Inverse(now);
+        off.ToAngleAxis(out float e, out Vector3 eax);
+        if (e > 180f) e -= 360f;
+        Vector3 gap = float.IsNaN(eax.x) || float.IsInfinity(eax.x) ? Vector3.zero : eax * (e * Mathf.Deg2Rad);
+        Vector3 aim = Vector3.ClampMagnitude(gap * 7f, 7f); // rad/s: 90 degrees off, turning at about 7
+        Vector3 dw = aim - has;
+        if (diveDollLying)
+        {
+            var body = hero.Body;
+            Transform head = body.Bone("Head");
+            if (head == null) return;
+            Vector3 len = (head.position - body.Hips.position).normalized;
+            if (Mathf.Abs(len.y) > 0.8f) return; // (head up or down: no length to roll about)
+            dw = Vector3.Project(dw, len) * 0.7f;
+            if (Mathf.Abs(Vector3.Dot(gap, len)) < 0.2f && Mathf.Abs(Vector3.Dot(has, len)) < 0.5f) return;
+        }
+        dw = Vector3.ClampMagnitude(dw, 1.2f); // a little each frame
+        if (dw.sqrMagnitude > 1e-4f) nm.Spin(hero.Body.transform, dw);
+    }
+
+    // Lets the pose go (his own physics from here).
     void DiveDollStop()
     {
+        if (diveDoll && hero != null)
+        {
+            var owner = hero.Body.transform;
+            if (nm.State(owner).Ragdolled)
+            {
+                nm.FollowPose(owner, "fb", 0f);
+                nm.HoldJoints(owner, "fb", 0f);
+            }
+        }
         diveDoll = false;
         diveDollVels.Clear();
     }
@@ -319,8 +383,8 @@ public partial class Game
         if (hero.Killed || st.Dead || st.InWater || hero.HighFalling) { DiveDollStop(); return false; }
         diveDollT += dt;
         heroPos = Feet(hero);
-        // a hard hit: his speed along the ground gone within a tenth of a second (a wall, a man): his own reactions
         Vector3 flat = new Vector3(st.Velocity.x, 0f, st.Velocity.z);
+        // a hard hit: his speed along the ground gone within a tenth of a second (a wall, a man): his own reactions
         diveDollVels.Add((Time.time, flat));
         while (diveDollVels.Count > 2 && Time.time - diveDollVels[1].t >= 0.1f) diveDollVels.RemoveAt(0);
         var old = diveDollVels[0].v;
@@ -332,11 +396,36 @@ public partial class Game
             Play(Sfx.Land, heroPos, 1f);
             return false;
         }
+        // a hostile on his clips in the way: a ragdoll (barely pushed) for his body to meet (the box he is till then
+        // only stops him)
+        if (flat.magnitude > 1.5f)
+            foreach (var bt in bots)
+            {
+                var m = bt.M;
+                if (m?.Body?.Hips == null || bt.Mode != 0 || m.Killed || m.Rising) continue;
+                Vector3 to = m.Body.Hips.position - st.Centre;
+                to.y *= 0.5f;
+                if (to.magnitude < 0.6f && Vector3.Dot(to, flat) > 0f && nm.Ragdoll(m.Body.transform, flat * 8f))
+                {
+                    Outfit(m);
+                    bt.Mode = 1;
+                }
+            }
+        // lying (touching something, slow, a moment) or flying: his joints give lying, hold flying
+        bool touching = false;
+        if (st.Contacts != null) foreach (int k in st.Contacts) if (k != 0) { touching = true; break; }
+        diveDollAirT = touching ? 0f : diveDollAirT + dt;
+        bool lying = diveDollLying ? diveDollAirT < 0.25f : touching && diveDollT > 0.15f;
+        if (lying != diveDollLying)
+        {
+            diveDollLying = lying;
+            nm.HoldJoints(owner, "fb", lying ? kDiveLieStiff : kDiveFlyStiff, 1f, lying ? 0.15f : 0.5f);
+            if (lying) Play(Sfx.Land, heroPos, 0.8f);
+        }
         // his roll: the camera's, as in the air
         float roll = -Mathf.DeltaAngle(diveYaw, hCamYaw);
         diveRoll = Mathf.LerpAngle(diveRoll, roll, 1f - Mathf.Exp(-8f * dt));
-        DiveDollRoll(dt);
-        DiveDollFeed();
+        DiveDollFeed(st, dt);
         // lying: up when you move, jump, sprint (or Get up: DivePress)
         bool wants = hStick.magnitude > 0.3f || hJumpReq || heroSprint;
         if (diveDollT > 0.6f && wants && st.Velocity.magnitude < 1.5f) { hJumpReq = false; DiveDollGetUp(); }
@@ -349,49 +438,14 @@ public partial class Game
         BeginRise(hero); // (lets the ragdoll go: GTA IV's get-up from how he lies)
     }
 
-    // Turning him about his length toward the camera's roll: belly down looking ahead, chest to where you look as
-    // you turn (as in the air). From the bones NM drew last frame (before the pose is fed over them).
-    void DiveDollRoll(float dt)
-    {
-        var body = hero.Body;
-        Transform head = body.Bone("Head"), hips = body.Hips, l = body.Bone("LeftUpLeg"), r = body.Bone("RightUpLeg");
-        if (head == null || hips == null || l == null || r == null || dt <= 0f) return;
-        Vector3 axis = head.position - hips.position, right = r.position - l.position;
-        if (axis.magnitude < 0.1f || right.magnitude < 0.05f) return;
-        axis.Normalize();
-        Vector3 chest = Vector3.Cross(right, axis).normalized;
-        chest = Vector3.ProjectOnPlane(chest, axis).normalized;
-        // the chest's way for the roll: down (belly) turned toward his left by the roll
-        Vector3 fwd = Vector3.ProjectOnPlane(axis, Vector3.up);
-        if (fwd.magnitude < 0.2f) { diveDollPrevChest = chest; return; } // (head up or down: no length to roll about)
-        fwd.Normalize();
-        Vector3 down = Vector3.ProjectOnPlane(Vector3.down, axis).normalized;
-        Vector3 left = Vector3.ProjectOnPlane(Vector3.Cross(fwd, Vector3.up), axis).normalized;
-        float th = diveRoll * Mathf.Deg2Rad;
-        Vector3 want = (down * Mathf.Cos(th) + left * Mathf.Sin(th)).normalized;
-        float err = Vector3.SignedAngle(chest, want, axis);
-        float rate = diveDollPrevChest == Vector3.zero ? 0f : Vector3.SignedAngle(diveDollPrevChest, chest, axis) * Mathf.Deg2Rad / dt;
-        diveDollPrevChest = chest;
-        float target = Mathf.Clamp(err * 0.06f, -4f, 4f); // rad/s (90 degrees off: about 4)
-        if (Mathf.Abs(err) < 12f) target = 0f;
-        float dw = Mathf.Clamp(target - rate, -0.6f, 0.6f); // a little each frame
-        if (Mathf.Abs(err) < 12f && Mathf.Abs(rate) < 0.5f) return;
-        nm.Spin(hero.Body.transform, axis * dw);
-    }
-}
-
-public partial class Game
-{
-    float diveArc;
-
     // The addon has only still poses (one a way, rolled: nothing for the take-off or the flight; in GMod too): his
     // body follows his flight's arc instead, the leading end up as he rises and down as he comes down (a throw, not
     // a plank), about his pelvis. Pose frames are in the library's model space, facing +X, Y up.
-    void DiveArc(GtaAnim.Frame[] pose)
+    void DiveArc(GtaAnim.Frame[] pose, Vector3 flat, float vy, float dt)
     {
-        Vector3 flat = new Vector3(heroVel.x, 0f, heroVel.z);
-        float want = flat.magnitude < 0.5f ? 0f : Mathf.Clamp(Mathf.Atan2(heroVy, flat.magnitude) * Mathf.Rad2Deg * 0.6f, -35f, 30f);
-        diveArc = Mathf.Lerp(diveArc, want * Mathf.Clamp01(diveT / 0.35f), 1f - Mathf.Exp(-10f * Time.deltaTime));
+        float t = diveDoll ? 1f : Mathf.Clamp01(diveT / 0.35f);
+        float want = flat.magnitude < 0.5f ? 0f : Mathf.Clamp(Mathf.Atan2(vy, flat.magnitude) * Mathf.Rad2Deg * 0.6f, -35f, 30f);
+        diveArc = Mathf.Lerp(diveArc, want * t, 1f - Mathf.Exp(-10f * dt));
         if (Mathf.Abs(diveArc) < 0.5f || flat.magnitude < 0.5f) return;
         // the way he flies in the library's space (Apply turns the library by yaw - 90 about Y)
         Vector3 travel = Quaternion.Inverse(Quaternion.Euler(0f, heroYaw - 90f, 0f)) * flat.normalized;

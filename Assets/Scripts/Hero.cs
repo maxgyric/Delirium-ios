@@ -815,7 +815,7 @@ public partial class Game
             if (hPrevB != null && hPrevW > 0f && GtaAnim.Pose(hPrevB, GtaAnim.At(hPrevB, hPrevPhase), fB)) GtaAnim.Blend(fC, fB, hPrevW);
             GtaAnim.Blend(fA, fC, hFadeSmoothNow ? hFade * hFade * (3f - 2f * hFade) : hFade);
         }
-        if (heroDiving && diveLandT < 0f) DiveArc(fA); // (his flight's arc: head up rising, down falling: HeroDive.cs)
+        if (heroDiving && diveLandT < 0f) DiveArc(fA, new Vector3(heroVel.x, 0f, heroVel.z), heroVy, Time.deltaTime); // (his flight's arc: head up rising, down falling: HeroDive.cs)
         body.Apply(fA, drawPos, heroYaw);
         // GTA V's lean into a turn: the faster he goes and the harder he turns, the more (about his feet)
         {

@@ -1086,6 +1086,17 @@ namespace Delirium.Ragdoll
         public bool Sit(Transform owner, Vector3? look = null, Vector3? seat = null) => Fed(owner, d =>
             nm_agent_task_sit(d.agent, d.world, look is Vector3 l ? global::Delirium.Ragdoll.Doll.P(l) : null, seat is Vector3 s ? global::Delirium.Ragdoll.Doll.P(s) : null));
 
+        /// This one ragdoll's joints in `mask` (setStiffness's: "fb" the whole body, "ua" upper arms, ...) at least this
+        /// stiff, damped and gravity-opposing (0..1) every step, whatever the behaviours set (nm_agent_hold); stiffness 0
+        /// lets go.
+        public bool HoldJoints(Transform owner, string mask, float stiffness, float damping = 1f, float gravity = 0f) =>
+            Task(owner, d => nm_agent_hold(d.agent, mask, stiffness, damping, gravity));
+
+        /// This one ragdoll's joints in `mask` aimed at its animation's pose (its bones as the game leaves them each frame,
+        /// fed before NM's pose is drawn over them) every step, after the behaviours (nm_agent_follow): `weight` 1 all
+        /// the way, 0 lets go. With HoldJoints for the strength: an animation played by the ragdoll's own muscles.
+        public bool FollowPose(Transform owner, string mask, float weight) => Fed(owner, d => nm_agent_follow(d.agent, mask, weight));
+
         /// Its muscles take the Animator's pose (the game's TaskNMPose) at a body stiffness from `low` to `high`
         /// (negative: 4), until Stop.
         public bool Pose(Transform owner, float low = -1f, float high = -1f) => Fed(owner, d => nm_agent_task_pose(d.agent, d.world, low, high));
