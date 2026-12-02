@@ -893,8 +893,12 @@ namespace Delirium.Ragdoll
                 }
                 (c.Last, c.Turned) = (c.T.position, q);
                 var at = c.T.TransformPoint(c.Centre);
+                // a character's box whose character is a ragdoll now (a man's body, ragdolled before the game took
+                // his box away): none, far under everything (his own body was in it, thrown out of it)
+                var half = c.Half;
+                if (dolls.Any(d => d.Owner == c.T)) (at, half) = (new Vector3(0f, -100000f, 0f), Vector3.zero);
                 global::Delirium.Ragdoll.Doll.P(at).CopyTo(boxes, k * 13);
-                new[] { -q.x, -q.z, -q.y, q.w, c.Half.x, c.Half.z, c.Half.y }.CopyTo(boxes, k * 13 + 3);
+                new[] { -q.x, -q.z, -q.y, q.w, half.x, half.z, half.y }.CopyTo(boxes, k * 13 + 3);
                 global::Delirium.Ragdoll.Doll.Nm(c.Vel).CopyTo(boxes, k * 13 + 10);
                 // A quarter second ahead, a hand's width round it: whoever's in there and still on their feet goes to NM.
                 if (c.Vel.magnitude < 2f || !c.KnockDown) continue;
@@ -1259,11 +1263,13 @@ namespace Delirium.Ragdoll
         /// Worlds ragdolls share, so they push and pile on each other: one per spot (same size, ground within 0.5 m,
         /// within 5 m of where it was made, its level read there), freed with its last ragdoll.
         static readonly List<(IntPtr world, float scale, Vector3 at, int refs, int scene)> shared = new List<(IntPtr, float, Vector3, int, int)>();
+        /// Every ragdoll now (the shared worlds' by where their ragdolls are).
+        static readonly List<Doll> living = new List<Doll>();
 
         // (Sandbox) The whole level in one world a size (SandboxWholeLevel): built on a thread, every ragdoll of that
         // size in it once it's ready (till then the old way: read round it). A level loaded after retires it: freed
         // with its last ragdoll.
-        internal class WholeWorld { public IntPtr world; public volatile bool ready; public int refs; public bool retired; public int scene; }
+        internal class WholeWorld { public IntPtr world; public volatile bool ready; public int refs; public bool retired; public int scene; public Bounds bounds; }
         static readonly Dictionary<int, WholeWorld> wholes = new Dictionary<int, WholeWorld>();
         static readonly object wholeLock = new object();
         static List<(Vector3[] v, int[] ix, byte mat)> wholeMeshes;
@@ -1357,7 +1363,7 @@ namespace Delirium.Ragdoll
 
         static WholeWorld StartWhole(float scale)
         {
-            var w = new WholeWorld { scene = wholeScene };
+            var w = new WholeWorld { scene = wholeScene, bounds = wholeBounds };
             lock (wholeLock) wholes[SizeKey(scale)] = w;
             var parts = wholeMeshes;
             var floor = wholeFloor;
@@ -1445,13 +1451,17 @@ namespace Delirium.Ragdoll
         }
 
         // The whole level's world for a ragdoll of `scale` in `scene` when it's ready (one started for a new size)
-        static WholeWorld WholeFor(int scene, float scale)
+        static WholeWorld WholeFor(int scene, float scale, Vector3 at)
         {
+            // (Sandbox) in its scene, or over the level wherever it lives (the map was kept across scenes, the
+            // characters in another: the hero read his own level round him, in a world of his own: ragdolled, nobody
+            // there to meet)
+            bool over(Bounds b) { b.Expand(new Vector3(40f, 400f, 40f)); return b.Contains(at); }
             lock (wholeLock)
             {
-                if (wholes.TryGetValue(SizeKey(scale), out var w)) return w.ready && !w.retired && w.scene == scene ? w : null;
+                if (wholes.TryGetValue(SizeKey(scale), out var w)) return w.ready && !w.retired && (w.scene == scene || over(w.bounds)) ? w : null;
             }
-            if (wholeMeshes != null && wholeScene == scene) StartWhole(scale);
+            if (wholeMeshes != null && (wholeScene == scene || over(wholeBounds))) StartWhole(scale);
             return null;
         }
         public readonly Transform Hips;
@@ -1621,9 +1631,20 @@ namespace Delirium.Ragdoll
             var spot = new Vector3(hips.position.x, ground, hips.position.z);
             // Only ragdolls in the same scene share one.
             int sceneId = owner.gameObject.scene.GetHashCode(); // its handle, on every Unity (6.6 made .handle a SceneHandle)
-            inWhole = WholeFor(sceneId, scale);
+            inWhole = WholeFor(sceneId, scale, hips.position);
             int near = inWhole != null ? -2 : shared.FindIndex(s => s.scene == sceneId && s.scale == scale && Mathf.Abs(s.at.y - ground) < 0.5f * scale &&
                                              Vector3.Distance(s.at, spot) < 5f * scale);
+            // (Sandbox: the level's read round each one, added to as they go: SandboxFollow) a world with a ragdoll
+            // near here now, wherever it was made (one made 5 m off, its ragdoll walked over: they went through
+            // each other), its level read round here too (below)
+            bool joined = false;
+            if (near == -1 && Plugin.SandboxFloor != null)
+            {
+                var spotNow = hips.position;
+                var by = living.Where(o => o.Hips != null && o.inWhole == null && o.scale == scale && (o.Hips.position - spotNow).magnitude < 6f * scale)
+                    .OrderBy(o => (o.Hips.position - spotNow).sqrMagnitude).FirstOrDefault();
+                if (by != null) { near = shared.FindIndex(s => s.world == by.world); joined = near >= 0; }
+            }
             if (inWhole != null)
             {
                 // (Sandbox) the whole level's world: all of it there already
@@ -1645,6 +1666,11 @@ namespace Delirium.Ragdoll
             // The level around it (walls, stairs, slopes); a floor at its feet when there's none to read.
             // ponytail: the ground under it is always added too, as unreadable meshes (common in shipped games) leave holes;
             // that floor also covers pits next to it, until meshes can be read another way.
+            if (joined)
+            {
+                int more = Level(hips, owner, world);
+                if (more > 0) Debug.Log($"[NM] {owner.name}: in a ragdoll's world near him, {more} more triangles of the level round him");
+            }
             if (near == -1)
             {
                 int tris = Environment.GetEnvironmentVariable("DELIRIUM_NOLEVEL") == null ? Level(hips, owner, world) : 0;
@@ -1677,6 +1703,7 @@ namespace Delirium.Ragdoll
                 if (nm_agent_set_override(agent, m, p, v) < 0) Debug.LogWarning($"[NM] Overrides: {LastError()}");
             rig = nm_rig_create(agent, n, parents, rest, parts);
             if (rig == IntPtr.Zero) throw new Exception(LastError());
+            living.Add(this);
             // It starts in the pose its animation has it in now, moving as the character moved: no snap.
             anim = new float[n * 7];
             Plugin.Check(nm_rig_take(rig, agent, Frames(), null, 0f));
@@ -2252,6 +2279,7 @@ namespace Delirium.Ragdoll
 
         public List<Animator> Release()
         {
+            living.Remove(this);
             foreach (var b in paused) if (b != null) b.enabled = true;
             foreach (var rb in frozen) if (rb != null) rb.isKinematic = false;
             foreach (var a in walkers)

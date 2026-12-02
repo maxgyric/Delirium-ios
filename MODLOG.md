@@ -957,3 +957,21 @@ files (default.xex, the three exported files, the archives) are picked by the la
   another (GTA V's facing). extra_onto now turns the other model's root frames by the turn between the two pelvises at
   rest (when it isn't nil) before re-expressing them. The roll's sign back to the one the poses say (looking left:
   on his right side); the flip had been a guess against the turned pose.
+- The user's screenshot after that: legs up, upside down. Checked against Grand Theft Gmod's own male_move.mdl on the
+  PC (test dive_onto_gtg, DIVE_MDL / GTG_MDL): the two skeletons' bones have different axes and the extension's rest
+  faces -Y while its frames face +X, so a local rotation can't be carried over. extra_onto now retargets by world
+  deltas: each matched bone's world turn in the extension's frame times the inverse of its world turn at rest (the
+  rest turned to the frames' facing by the thighs' left-right line), onto Grand Theft Gmod's rest world turn; the
+  pelvis takes the extension's place; Grand Theft Gmod's own roots (SKEL_ROOT, SKEL_Spine_Root: unmatched) go with
+  the pelvis as at rest (else the spine started at standing height off the lying hips). Checked: forward_middle on
+  his back, head ahead (+X), feet behind; right_side chest to his left; belly chest down; left / backward turned.
+- male_*.mdl: only male_guns.mdl is read beside male_move.mdl (the rest are 150 MB of first-person and vehicles'
+  clips, too much on an iPhone). Swimming takes Grand Theft Gmod's own swim_idle / swim_walk / swim_run by name
+  when it has them (the relaxed stroke for swimming, the crawl for Sprint).
+- "Ragdolled, I don't meet the NPCs at all": a ragdoll met only ragdolls in its own Delirium world. (1) The hostiles
+  on their clips weren't in NM at all: each is a box now (as the hero's own, HeroBody.cs BotBodyBoxes), knocking
+  nobody down, gone the moment he's a ragdoll (the bridge drops a ragdoll's own box: his body was in it). (2) The
+  hero read his own level round him (the log: "more triangles round where he is"): the whole map's world went only to
+  ragdolls in the map's scene; now to any over the map. (3) Read round itself, a ragdoll shared a world only within
+  5 m of where that world was made: now it joins any world with a ragdoll within 6 m of it now, the level round it
+  added.

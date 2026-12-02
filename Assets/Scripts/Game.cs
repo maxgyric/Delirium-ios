@@ -604,6 +604,7 @@ public partial class Game : MonoBehaviour
     {
         VrUpdate(); // (a headset: its head, hands and buttons; nothing on the phone)
         HeroBodyBox(); // (the iPhone: his body pushes ragdolls)
+        BotBodyBoxes(); // (the hostiles on their clips: ragdolls meet them)
         if (!running || nm == null) return;
         SettingsUpdate();
         FxUpdate();

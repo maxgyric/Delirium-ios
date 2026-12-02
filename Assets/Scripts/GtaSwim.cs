@@ -76,6 +76,19 @@ public static partial class GtaAnim
         SwimNames = string.Join(", ", all.Where(x => Has(x.name, "swim", "tread") || x.from.Contains("swim")).Select(x => x.name + (x.from != "" ? " (" + x.from + ")" : "")));
         Debug.Log("[Hero] GTA V's swimming clips: " + (SwimNames != "" ? SwimNames : "none (" + all.Count + " clips)"));
         var surface = sw.Where(n => !Has(n, notSwim)).ToList();
+        // Grand Theft Gmod's own names (read off the user's male_move.mdl): treading, the relaxed breaststroke, the
+        // crawl (the user: the relaxed one for swimming, the crawl for Sprint, not its sprint)
+        var known = new[] { "gtgl_male_move_swim_idle", "gtgl_male_move_swim_walk", "gtgl_male_move_swim_run" };
+        var have = new HashSet<string>(all.Select(x => x.name));
+        if (known.All(have.Contains))
+        {
+            for (int i = 0; i < 3; i++) Swim[i] = GetV(known[i], true);
+            if (Swim[0].Ok && Swim[1].Ok && Swim[2].Ok)
+            {
+                Debug.Log("[Hero] swimming: Grand Theft Gmod's swim_idle, swim_walk, swim_run");
+                return;
+            }
+        }
         string tread = Pick(surface, n => Has(n, "idle", "tread"), "tread", "idle");
         Swim[0] = tread != null ? GetV(tread, true) : new Clip();
         // swimming forward: every such clip, by its pace (its speed, else how far its root goes a second, else how

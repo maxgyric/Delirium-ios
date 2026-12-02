@@ -586,16 +586,11 @@ impl Anim {
                 }
             }
         }
-        // the addon's other male_*.mdl beside it (male_guns.mdl: the guns' aims, shots, reloads; any with more clips,
-        // its swimming), on the same skeleton
+        // the guns' model beside it (male_guns.mdl: the aims, shots, reloads), on the same skeleton. (Only it: the
+        // addon's other male_*.mdl are 150 MB more, its first-person and vehicles' clips; the swimming is in
+        // male_move.mdl itself, read off the user's copy)
         let mut extra = vec![];
-        let mut others: Vec<PathBuf> = path.parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| {
-            rd.flatten().map(|e| e.path()).filter(|p| {
-                let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-                n.starts_with("male_") && n.ends_with(".mdl") && n != "male_move.mdl" && p.is_file()
-            }).collect()
-        }).unwrap_or_default();
-        others.sort();
+        let others: Vec<PathBuf> = path.parent().map(|d| d.join("male_guns.mdl")).filter(|g| g.is_file()).into_iter().collect();
         for g in others {
             match std::fs::read(&g).map_err(|e| e.to_string()).and_then(mdl::Mdl::read) {
                 Ok(x) if x.bones.len() == m.bones.len() => extra.push(x),
@@ -644,63 +639,92 @@ fn mdl_animation(m: &mdl::Mdl, ai: usize) -> Result<anim::Animation, String> {
     Ok(anim::Animation { name: ad.name.trim_start_matches('@').to_string(), hash: 0, frames: ad.frames, duration: (ad.frames.max(2) - 1) as f32 / ad.fps.max(1.0), tracks, mover_rotation: None, events: vec![] })
 }
 
-/// (Sandbox) Another model's animation onto the addon's skeleton: its tracks put onto the bones of the same name. A
-/// bone whose parent there isn't its parent here (an animation extension's pelvis hangs off the model itself, the
-/// addon's off a root of its own) is given its place in the model as the other has it, under this parent at rest:
-/// else its rotation was taken in the wrong frame (the dive's lying poses came out bent).
+/// (Sandbox) Another model's animation onto the addon's skeleton. Same names, not the same bones: Grand Theft Gmod's
+/// model faces +X with GTA V's bone axes (its pelvis and spine hang off SKEL_ROOT / SKEL_Spine_Root), a GMod animation
+/// extension faces -Y with ValveBiped's (read off both models: the dive's poses lay across his way, then upside down
+/// when only the models' turn was put right). So each bone is moved by the other model's turn of it from its rest
+/// (world space, the two models' facings lined up by their thighs), onto this model's rest; a bone the other hasn't
+/// keeps its rest under its parent; the pelvis is placed where the other's is. Both rests stand alike (arms down).
 fn extra_onto(m: &mdl::Mdl, x: &mdl::Mdl, ai: usize, a: &mut anim::Animation) -> Result<(), String> {
-    let by_name = |name: &str| m.bones.iter().position(|b| b.name.eq_ignore_ascii_case(name));
-    let main_rest: Vec<Frame> = {
-        let local: Vec<Frame> = m.bones.iter().map(|b| (b.pos, b.quat)).collect();
-        let parents: Vec<Option<usize>> = m.bones.iter().map(|b| b.parent).collect();
+    // the addon's own other models (male_guns.mdl...): the same skeleton, the tracks as they are
+    if x.bones.len() == m.bones.len() && x.bones.iter().zip(&m.bones).all(|(p, q)| p.name.eq_ignore_ascii_case(&q.name) && p.parent == q.parent) {
+        return Ok(());
+    }
+    let rest = |mm: &mdl::Mdl| -> Vec<Frame> {
+        let local: Vec<Frame> = mm.bones.iter().map(|b| (b.pos, b.quat)).collect();
+        let parents: Vec<Option<usize>> = mm.bones.iter().map(|b| b.parent).collect();
         world(&parents, &local)
     };
-    let x_parents: Vec<Option<usize>> = x.bones.iter().map(|b| b.parent).collect();
-    let x_rest: Vec<Frame> = {
-        let local: Vec<Frame> = x.bones.iter().map(|b| (b.pos, b.quat)).collect();
-        world(&x_parents, &local)
+    let (rm, rx) = (rest(m), rest(x));
+    let find = |mm: &mdl::Mdl, end: &str| mm.bones.iter().position(|b| b.name.to_ascii_lowercase().ends_with(end));
+    // the facing: left = left thigh less right thigh, flat
+    let left = |mm: &mdl::Mdl, r: &[Frame]| -> Option<Vec3> {
+        let (l, rt) = (find(mm, "l_thigh")?, find(mm, "r_thigh")?);
+        let v = (r[l].0 - r[rt].0).with_z(0.0);
+        (v.length() > 1e-3).then(|| v.normalize())
     };
-    // the two models' own spaces: the turn from the other's to the addon's, by their pelvis at rest (an animation
-    // extension faces +X as GMod's models do; the addon's keeps GTA V's own way: the dive lay across his way)
-    let turn = x.bones.iter().position(|b| b.name.to_ascii_lowercase().ends_with("pelvis"))
-        .and_then(|xp| by_name(&x.bones[xp].name).map(|mp| (main_rest[mp].1 * x_rest[xp].1.inverse()).normalize()))
-        .unwrap_or(Quat::IDENTITY);
-    let turned = turn.angle_between(Quat::IDENTITY) > 0.02;
-    // the bones whose parent differs (or every root's, the spaces turned): (x bone, main bone, main parent)
-    let mut refit: Vec<(usize, usize, Option<usize>)> = vec![];
-    for (xb, bone) in x.bones.iter().enumerate() {
-        let Some(mb) = by_name(&bone.name) else { continue };
-        let xp = bone.parent.map(|p| x.bones[p].name.to_ascii_lowercase());
-        let mp = m.bones[mb].parent.map(|p| m.bones[p].name.to_ascii_lowercase());
-        if xp != mp || (turned && bone.parent.is_none()) { refit.push((xb, mb, m.bones[mb].parent)); }
-    }
-    if !refit.is_empty() {
-        let frames = x.anims[ai].frames;
-        for f in 0..frames {
-            let w = world(&x_parents, &x.frame(ai, f)?);
-            for &(xb, _, mp) in &refit {
-                let (pos, rot) = (turn * w[xb].0, (turn * w[xb].1).normalize());
-                let local = match mp {
-                    Some(p) => {
-                        let inv = main_rest[p].1.inverse();
-                        (inv * (pos - main_rest[p].0), (inv * rot).normalize())
-                    }
-                    None => (pos, rot),
-                };
-                for t in a.tracks.iter_mut().filter(|t| t.bone as usize == xb) {
-                    match t.kind {
-                        anim::BONE_ROTATION => for (k, v) in [local.1.x, local.1.y, local.1.z, local.1.w].into_iter().enumerate() { t.values[k][f] = v; },
-                        anim::BONE_TRANSLATION => for (k, v) in [local.0.x, local.0.y, local.0.z].into_iter().enumerate() { t.values[k][f] = v; },
-                        _ => {}
-                    }
+    let turn = match (left(x, &rx), left(m, &rm)) {
+        (Some(a2), Some(b2)) => Quat::from_rotation_arc(a2, b2),
+        _ => Quat::IDENTITY,
+    };
+    let x_parents: Vec<Option<usize>> = x.bones.iter().map(|b| b.parent).collect();
+    let of: Vec<Option<usize>> = m.bones.iter().map(|b| x.bones.iter().position(|xb| xb.name.eq_ignore_ascii_case(&b.name))).collect();
+    let pelvis_m = find(m, "pelvis");
+    let n = m.bones.len();
+    let frames = x.anims[ai].frames;
+    let mut rot = vec![vec![Vec::with_capacity(frames); 4]; n];
+    let mut pos = vec![vec![Vec::with_capacity(frames); 3]; n];
+    for f in 0..frames {
+        let wx = world(&x_parents, &x.frame(ai, f)?);
+        // this model's pelvis as the other has it: its root (SKEL_ROOT, above the pelvis and the spine's root) goes
+        // with it as at rest (else the spine stayed up where the root stood: the dive's chest stood up off its hips)
+        let pel = pelvis_m.and_then(|pm| of[pm].map(|xp| (pm, (wx[xp].0, (wx[xp].1 * (turn * rx[xp].1).inverse() * rm[pm].1).normalize()))));
+        let mut wm: Vec<Frame> = Vec::with_capacity(n);
+        for b in 0..n {
+            let parent = match (m.bones[b].parent, pel) {
+                (Some(p), _) => wm[p],
+                (None, Some((pm, pw))) => {
+                    // a root: where the pelvis's rest relation puts it
+                    let rel_q = rm[pm].1.inverse() * rm[b].1;
+                    let rel_p = rm[pm].1.inverse() * (rm[b].0 - rm[pm].0);
+                    let w = (pw.0 + pw.1 * rel_p, (pw.1 * rel_q).normalize());
+                    // (as a parent of nothing: its own frame is w; its "rest under its parent" is itself)
+                    (w.0 - w.1 * m.bones[b].pos, (w.1 * m.bones[b].quat.inverse()).normalize())
                 }
-            }
+                (None, None) => (Vec3::ZERO, Quat::IDENTITY),
+            };
+            let at_rest = (parent.0 + parent.1 * m.bones[b].pos, (parent.1 * m.bones[b].quat).normalize());
+            let w = match of[b] {
+                Some(xb) => {
+                    // the other's turn of this bone from its rest (that rest turned to face this model's way: its
+                    // animations already face it, only its reference pose doesn't), onto this one's rest
+                    let r = (wx[xb].1 * (turn * rx[xb].1).inverse() * rm[b].1).normalize();
+                    let p = if Some(b) == pelvis_m { wx[xb].0 } else { at_rest.0 };
+                    (p, r)
+                }
+                None => at_rest,
+            };
+            wm.push(w);
+        }
+        // as locals under this model's parents
+        for b in 0..n {
+            let (p, r) = match m.bones[b].parent {
+                Some(pa) => {
+                    let inv = wm[pa].1.inverse();
+                    (inv * (wm[b].0 - wm[pa].0), (inv * wm[b].1).normalize())
+                }
+                None => wm[b],
+            };
+            for (k, v) in [r.x, r.y, r.z, r.w].into_iter().enumerate() { rot[b][k].push(v); }
+            for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() { pos[b][k].push(v); }
         }
     }
-    a.tracks.retain_mut(|t| match by_name(&x.bones[t.bone as usize].name) {
-        Some(b) => { t.bone = b as u16; true }
-        None => false,
-    });
+    let mut tracks = vec![];
+    for b in 0..n {
+        tracks.push(anim::Track { kind: anim::BONE_ROTATION, bone: b as u16, values: std::mem::take(&mut rot[b]) });
+        tracks.push(anim::Track { kind: anim::BONE_TRANSLATION, bone: b as u16, values: std::mem::take(&mut pos[b]) });
+    }
+    a.tracks = tracks;
     Ok(())
 }
 
@@ -1204,6 +1228,40 @@ mod lua_test {
             println!("short_0_punch strike: f0 {} frames {} first {:?} curve {}", c.strike[0], c.strike[1], &c.strike[2..5], c.curve.len());
             let n = m.values().filter(|c| !c.strike.is_empty()).count();
             println!("{n} clips with a strike");
+        }
+    }
+}
+
+#[cfg(test)]
+mod dive_test {
+    use super::*;
+    // (with DIVE_MDL and GTG_MDL set: the dive addon's poses on Grand Theft Gmod's skeleton: head ahead (+X), chest up)
+    #[test]
+    fn dive_onto_gtg() {
+        let (Ok(d), Ok(g)) = (std::env::var("DIVE_MDL"), std::env::var("GTG_MDL")) else { return };
+        let x = mdl::Mdl::read(std::fs::read(d).unwrap()).unwrap();
+        let m = mdl::Mdl::read(std::fs::read(g).unwrap()).unwrap();
+        let parents: Vec<Option<usize>> = m.bones.iter().map(|b| b.parent).collect();
+        let idx = |n: &str| m.bones.iter().position(|b| b.name.ends_with(n)).unwrap();
+        for name in ["forward_middle", "forward_right_side", "forward_left_side", "forward_middle_belly", "left_middle", "backward_middle"] {
+            let ai = x.anims.iter().position(|a| a.name == name).unwrap();
+            let mut a = mdl_animation(&x, ai).unwrap();
+            extra_onto(&m, &x, ai, &mut a).unwrap();
+            let mut local: Vec<Frame> = m.bones.iter().map(|b| (b.pos, b.quat)).collect();
+            for t in &a.tracks {
+                let v = t.sample(0);
+                match t.kind {
+                    anim::BONE_ROTATION => local[t.bone as usize].1 = Quat::from_xyzw(v[0], v[1], v[2], v[3]),
+                    anim::BONE_TRANSLATION => local[t.bone as usize].0 = Vec3::new(v[0], v[1], v[2]),
+                    _ => {}
+                }
+            }
+            let w = world(&parents, &local);
+            let (pel, head, lu, ru, lf, rf) = (idx("Pelvis"), idx("Head1"), idx("L_UpperArm"), idx("R_UpperArm"), idx("L_Foot"), idx("R_Foot"));
+            let up = (w[head].0 - w[pel].0).normalize();
+            let front = (w[lu].0 - w[ru].0).normalize().cross(up).normalize();
+            let feet = ((w[lf].0 + w[rf].0) * 0.5 - w[pel].0).normalize();
+            println!("{name:22} head-dir ({:5.2} {:5.2} {:5.2}) chest ({:5.2} {:5.2} {:5.2}) feet-dir ({:5.2} {:5.2} {:5.2}) pelvis z {:5.1} head z {:5.1}", up.x, up.y, up.z, front.x, front.y, front.z, feet.x, feet.y, feet.z, w[pel].0.z, w[head].0.z);
         }
     }
 }
