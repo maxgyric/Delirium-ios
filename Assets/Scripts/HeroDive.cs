@@ -14,8 +14,9 @@ public partial class Game
     int diveWay;          // 0 forward, 1 back, 2 left, 3 right (GtaAnim.DiveWays)
     float diveYaw, diveT, diveLandT = -1f, diveRoll;
 
+    // (not "no GTA V start / stop / turn playing": running, one nearly always is, and Dive did nothing; it's cut short)
     bool CanDive() => GtaAnim.DiveOk && heroOn && hero != null && !hero.Killed && heroMode == 0 && !heroNoclip && !heroSwim
-        && !climbing && !riding && !vrOn && !heroDiving && act == null;
+        && !climbing && !riding && !vrOn && !heroDiving;
 
     void DivePress()
     {
@@ -41,6 +42,8 @@ public partial class Game
         diveLandT = -1f;
         diveRoll = 0f;
         mel = null;
+        act = null;
+        hNextFade = 0.12f; // (into the dive's pose quickly: it's a throw, not a step)
         heroJumped = true;
         hJumpReq = false;
         // a lying man's mover: low (no ceiling stops his flight that wouldn't stop him)

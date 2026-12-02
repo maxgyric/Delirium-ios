@@ -949,3 +949,6 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - Procedural (the user): a wall at his body's height is a hit anywhere in the dive, low over the ground too (it was
   skipped within 12 cm of the floor) and while he slides after landing (any speed over 0.8 m/s, it took 3.5 m/s and
   the mover's side contact): a dive along the floor into a wall, onto a box with a wall behind, all ragdolls.
+- The user's video (frames at 10 fps): pressing Dive while running, he jumped upright in GTA V's take-off and lay
+  flat only on landing: Dive had been refused (CanDive wanted no GTA V start / stop / turn clip playing, and running
+  one nearly always is), the second press came late. Now a dive cuts those short; its pose fades in over 0.12 s.
