@@ -4,8 +4,8 @@
 // lying in the addon's pose; aiming, he rolls with your aim ("spinning": on his back looking ahead, on a side, on his
 // belly) as you turn the camera (aiming or not). What he hits on the way (a wall, an edge he catches, a man, the
 // ground too hard) is Delirium's: a ragdoll with his speed. A clean landing slides him to a stop on the floor; he lies
-// there, rolling over with the camera as in the air, until Get up (the same button, or Jump), then gets up with GTA
-// IV's get-up from where he lies (no ragdoll: the user saw the ragdoll's flop on every landing).
+// there, rolling over with the camera as in the air, until you move, jump, sprint or press Get up (the same button),
+// then gets up with GTA IV's get-up from where he lies (no ragdoll: the user saw the ragdoll's flop on every landing).
 using UnityEngine;
 
 public partial class Game
@@ -181,14 +181,14 @@ public partial class Game
             heroPos = cc.transform.position;
             if ((flags & CollisionFlags.Sides) != 0 && flat.magnitude > 3.5f && DiveWallAhead(flat, 0.4f)) { DiveHit("a wall, sliding", false); return true; }
             if ((flags & CollisionFlags.Below) == 0) { diveLandT = -1f; heroVy = 0f; } // (slid off an edge: falling again)
-            // lying there, rolling with the camera, till Get up (the button: DivePress; or Jump)
-            if (diveLandT > 0.3f && hJumpReq && flat.magnitude < 1.5f)
+            // lying there, rolling with the camera, till he moves, jumps, sprints or Get up (the button: DivePress)
+            bool wants = hStick.magnitude > 0.3f || hJumpReq || heroSprint;
+            if (diveLandT > 0.5f && wants && flat.magnitude < 1.5f)
             {
                 hJumpReq = false;
                 DiveGetUp();
                 return true;
             }
-            hJumpReq = false;
         }
         heroGround = false;
         heroAir = 0f;

@@ -944,4 +944,5 @@ files (default.xex, the three exported files, the archives) are picked by the la
   Grand Theft Gmod's skeleton to check: the PC was off). A wall's hit and a man's start the ragdoll 0.2 m and a
   frame's flight sooner (a jerk as the ragdoll met the wall; through the man, made inside him); the man is tested
   against the dive's body line (hips to head), and gets a light shove (10 kg x speed) besides. Landed, he lies and
-  rolls over with the camera until Get up (the Dive button relabelled, or Jump): the stick no longer stands him up.
+  rolls over with the camera; the stick, Jump, Sprint or Get up (the Dive button relabelled) stand him up (the user
+  had held the stick all along: that was what stood him up at once, and that stays).
