@@ -123,14 +123,21 @@ public partial class Game
                 DiveHit("a wall", false);
                 return true;
             }
-            // a man in his way
+            // a man in his way: he's a ragdoll a little before reaching him, and it's his body that hits the man (they
+            // share Delirium's world: they push each other), not a blow (it threw the man far off)
             foreach (var m in men)
             {
                 if (m == hero || m?.Body?.Hips == null || m.Killed) continue;
                 Vector3 to = m.Body.Hips.position - (heroPos + Vector3.up * 0.3f + ahead * 0.35f);
-                if (to.magnitude < 0.55f)
+                to.y *= 0.5f;
+                if (to.magnitude < 0.9f)
                 {
-                    nm.MeleeHit(m.Body.transform, m.Body.Hips.position, (ahead * flat.magnitude + Vector3.up) * 60f, heroPos + Vector3.up * 0.3f);
+                    // a hostile man on his clips isn't a ragdoll yet: made one, barely pushed, for the body to meet
+                    if (m.BotOf != null && m.BotOf.Mode == 0 && nm.Ragdoll(m.Body.transform, ahead * flat.magnitude * 8f))
+                    {
+                        Outfit(m);
+                        m.BotOf.Mode = 1;
+                    }
                     DiveHit(m.Body.name, false);
                     return true;
                 }

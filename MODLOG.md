@@ -937,3 +937,6 @@ files (default.xex, the three exported files, the archives) are picked by the la
     needs a steep surface at body height ahead (a sphere cast), "over him" a ceiling really there.
   - Getting up after a clean dive: GTA IV's get-up straight from the lying pose (BeginRise, as from a ragdoll but
     without one), not a ragdoll first.
+- Diving into a man threw him far: it was a melee blow of (speed + up) x 60 kg m/s. Now the hero becomes a ragdoll
+  0.9 m before him with his speed and his body hits the man (ragdolls of a size share Delirium's world and push each
+  other); a hostile man on his clips is made a ragdoll first with a small push (8 kg x the dive's speed).
