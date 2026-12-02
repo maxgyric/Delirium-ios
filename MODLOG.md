@@ -1043,3 +1043,13 @@ files (default.xex, the three exported files, the archives) are picked by the la
   ragdoll: a box hit and its reaction (the crumple); now HeroRagdoll drops it at once. (2) The lying roll read his
   chest after the dive's pose was written over his bones (the pose's own roll, not NM's): it spun him on noise; now
   it reads NM's body first.
+- The user: "it's coming out as rubbish". Agreed: the physics-driven dive was being built blind (no Unity here; each
+  try a 20 min build and a video). Back to the animated dive (as Max Payne 3 itself: flight and lying animated,
+  Euphoria only on a hit), keeping what worked: hits (walls, edges, men, a ceiling, the ground from high) to
+  Delirium; the endless roll with the camera (the poses take the unwound roll wrapped: belly, side, back, side,
+  belly, on and on); facing the camera, diving the stick's way; the arms on the aim; firing; lying till Get up.
+  DiveDoll (the hold/follow ragdoll dive) stays in HeroDive.cs, unused, for when it can be tried on a PC build.
+  DiveWallAhead casts at two heights (0.22, 0.42 m) from 0.3 m behind him (a cast starting inside the bench missed
+  it); sliding slower than 0.8 m/s into a wall he stops at it.
+- The user may buy Max Payne 3 (their own copy) for its shootdodge clips: RAGE like GTA IV/V; OpenIV opens its
+  archives (textures, models), no animation export found: the clip format to be read from their files first.

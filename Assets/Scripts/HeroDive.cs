@@ -106,8 +106,13 @@ public partial class Game
     bool DiveWallAhead(Vector3 dir, float reach)
     {
         if (dir.sqrMagnitude < 1e-4f) return false;
-        return Physics.SphereCast(heroPos + Vector3.up * 0.35f, 0.18f, dir.normalized, out var h, reach, VrWorldMask(), QueryTriggerInteraction.Ignore)
-            && h.normal.y < 0.5f && h.collider.attachedRigidbody == null;
+        dir = dir.normalized;
+        // two heights (a bench's side, a wall's foot), each cast from a little behind him (a cast starting inside
+        // what's there misses it: he slid into a bench's side and lay with his head in it)
+        foreach (float up in new[] { 0.22f, 0.42f })
+            if (Physics.SphereCast(heroPos + Vector3.up * up - dir * 0.3f, 0.15f, dir, out var h, reach + 0.3f, VrWorldMask(), QueryTriggerInteraction.Ignore)
+                && h.normal.y < 0.5f && h.collider.attachedRigidbody == null) return true;
+        return false;
     }
 
     // Each frame of a dive (from Walk): true while he dives.
@@ -173,15 +178,13 @@ public partial class Game
                     return true;
                 }
             }
-            // a moment into the flight (off the ground): Delirium's, the pose driving him
-            if (diveT > 0.12f && DiveDoll("in the air")) return true;
             var flags = cc.Move(v * dt);
             heroPos = cc.transform.position;
             bool down = (flags & CollisionFlags.Below) != 0 && heroVy < 0f && diveT > 0.1f;
             // (touching down, the low mover brushes the floor's edges: a landing, not a hit)
             if (!down && diveT > 0.05f)
             {
-                if ((flags & CollisionFlags.Sides) != 0 && DiveWallAhead(ahead, 0.45f)) { if (!DiveDoll("an edge")) DiveHit("an edge", false); return true; }
+                if ((flags & CollisionFlags.Sides) != 0 && DiveWallAhead(ahead, 0.45f)) { DiveHit("an edge", false); return true; }
                 if ((flags & CollisionFlags.Above) != 0 && heroVy > 0f && Physics.Raycast(heroPos + Vector3.up * 0.3f, Vector3.up, 0.6f, VrWorldMask(), QueryTriggerInteraction.Ignore))
                 {
                     DiveHit("something over him", false);
@@ -191,9 +194,6 @@ public partial class Game
             if (down)
             {
                 if (heroVy < -8f) { DiveHit("the ground, hard", true); return true; } // (a long fall: Delirium's high fall)
-                // landing: his body on the floor, sliding, tipping off what he lands on (Delirium, the pose held)
-                Play(Sfx.Land, heroPos, 1f);
-                if (DiveDoll("landed")) return true;
                 diveLandT = 0f;
                 heroVy = 0f;
                 Play(Sfx.Land, heroPos, 1f);
@@ -209,6 +209,8 @@ public partial class Game
             heroPos = cc.transform.position;
             // sliding into a wall (or a box's side) at his body's height: a hit, as in the air
             if (flat.magnitude > 0.8f && DiveWallAhead(flat, flat.magnitude * dt * 2f + 0.75f)) { DiveHit("a wall, sliding", false); return true; }
+            // slower: he stops against it (his head no further in than it reaches)
+            if (flat.sqrMagnitude > 1e-4f && DiveWallAhead(flat, 0.75f)) heroVel = flat = Vector3.zero;
             if ((flags & CollisionFlags.Below) == 0) { diveLandT = -1f; heroVy = 0f; } // (slid off an edge: falling again)
             // lying there, rolling with the camera, till he moves, jumps, sprints or Get up (the button: DivePress)
             bool wants = hStick.magnitude > 0.3f || hJumpReq || heroSprint;
