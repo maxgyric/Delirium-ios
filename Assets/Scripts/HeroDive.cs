@@ -13,6 +13,18 @@ public partial class Game
     bool heroDiving;
     int diveWay;          // 0 forward, 1 back, 2 left, 3 right (GtaAnim.DiveWays)
     float diveYaw, diveT, diveLandT = -1f, diveRoll;
+    // the roll the camera asks for, unwound: turned round and round one way he rolls over and over (the user: not
+    // back the way he came once the camera passed behind him); the camera's yaw last frame
+    float diveRollWant, diveCamYaw;
+
+    void DiveRollFromCamera(float dt, float rate)
+    {
+        diveRollWant -= Mathf.DeltaAngle(diveCamYaw, hCamYaw);
+        diveCamYaw = hCamYaw;
+        diveRoll = Mathf.Lerp(diveRoll, diveRollWant, 1f - Mathf.Exp(-rate * dt));
+        // (both kept near each other, far from huge numbers)
+        if (Mathf.Abs(diveRoll) > 3600f) { float k = Mathf.Round(diveRoll / 360f) * 360f; diveRoll -= k; diveRollWant -= k; diveBodyRoll -= k; }
+    }
 
     // (not "no GTA V start / stop / turn playing": running, one nearly always is, and Dive did nothing; it's cut short)
     bool CanDive() => GtaAnim.DiveOk && heroOn && hero != null && !hero.Killed && heroMode == 0 && !heroNoclip && !heroSwim
@@ -27,8 +39,9 @@ public partial class Game
         Vector3 flat = new Vector3(heroVel.x, 0f, heroVel.z);
         Vector3 dir = stick.magnitude > 0.2f ? stick.normalized : flat.magnitude > 1f ? flat.normalized : Quaternion.Euler(0f, heroYaw, 0f) * Vector3.forward;
         float dirYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
-        // aiming he faces where he aims and dives any of four ways from it; else he dives the way he goes, face first
-        float face = heroAim ? hCamYaw : dirYaw;
+        // (Max Payne 3's shootdodge) he faces where you look and dives the stick's way: ahead face first, back on his
+        // back, to the side across his flight; the gun on where you look all the way
+        float face = hCamYaw;
         float rel = Mathf.DeltaAngle(face, dirYaw);
         diveWay = Mathf.Abs(rel) <= 45f ? 0 : Mathf.Abs(rel) >= 135f ? 1 : rel > 0f ? 3 : 2;
         diveYaw = face;
@@ -42,7 +55,8 @@ public partial class Game
         diveT = 0f;
         diveArc = 0f;
         diveLandT = -1f;
-        diveRoll = 0f;
+        diveRoll = diveRollWant = 0f;
+        diveCamYaw = hCamYaw;
         mel = null;
         act = null;
         hNextFade = 0.38f; // (into the dive's pose over the take-off, eased: it snapped in at 0.12 s)
@@ -107,8 +121,8 @@ public partial class Game
         // (as the addon's poses have it: looking left he lies on his right side, chest to the left. The user saw it
         // turn the wrong ways, either sign: the pose lay across his way, the addon's model space turned from GMod's;
         // extra_onto turns it now)
-        float roll = -Mathf.DeltaAngle(diveYaw, hCamYaw);
-        diveRoll = Mathf.LerpAngle(diveRoll, roll, 1f - Mathf.Exp(-12f * dt));
+        DiveRollFromCamera(dt, 12f);
+        DiveFire();
         // into deep water: he swims (Water.cs)
         float lvl = WaterLevel(heroPos + Vector3.up * 0.3f, 1f, 30f);
         if (!float.IsNaN(lvl) && heroPos.y < lvl - 0.3f)
@@ -221,7 +235,7 @@ public partial class Game
         int baseI = diveWay * 4;
         // the camera straight ahead: on his belly, face down (the user: not on his back); turned 90: on his side, 180:
         // on his back (the addon's middle)
-        float r = diveRoll, a = 180f - Mathf.Abs(r);
+        float r = Mathf.DeltaAngle(0f, diveRoll), a = 180f - Mathf.Abs(r);
         int side = r > 0f ? 2 : 1; // looking left: on his right side (his chest to the left); right: on his left
         GtaAnim.Clip c;
         if (a <= 90f) { c = GtaAnim.Dive[p, baseI]; b = GtaAnim.Dive[p, baseI + side]; w = a / 90f; }
@@ -331,6 +345,7 @@ public partial class Game
         Vector3 was = body.Hips.position;
         body.Apply(dC, was, heroYaw);
         body.Hips.position = was;
+        DiveAimArms();
         if (dt > 0f) DiveDollSteer(now, body.Hips.rotation, dt);
     }
 
@@ -366,7 +381,7 @@ public partial class Game
     // the camera's roll says: belly down looking along him, his chest toward where you look as you turn the camera,
     // on his back looking back at him. From his chest's way (his hips' left-right line across his length) as NM drew
     // him; spun by the gap (much harder than flying: the floor holds him), less the roll he has (smoothed).
-    float diveDollRollRate;
+    float diveDollRollRate, diveBodyRoll;
     Vector3 diveDollPrevChest;
 
     void DiveDollRoll(float dt)
@@ -384,17 +399,25 @@ public partial class Game
         if (diveWay == 0) heroYaw = diveYaw = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg;
         Vector3 chest = Vector3.ProjectOnPlane(Vector3.Cross(right, len), len).normalized;
         Vector3 down = Vector3.ProjectOnPlane(Vector3.down, len).normalized;
-        Vector3 left = Vector3.ProjectOnPlane(Vector3.Cross(fwd, Vector3.up), len).normalized;
-        float th = diveRoll * Mathf.Deg2Rad;
-        Vector3 want = (down * Mathf.Cos(th) + left * Mathf.Sin(th)).normalized;
-        float err = Vector3.SignedAngle(chest, want, len) * Mathf.Deg2Rad;
-        float rate = diveDollPrevChest == Vector3.zero ? 0f : Vector3.SignedAngle(diveDollPrevChest, chest, len) * Mathf.Deg2Rad / Mathf.Max(dt, 1e-3f);
+        // his roll (degrees; + his chest toward his left, as the camera's), unwound: counted on from the last frame's
+        if (diveDollPrevChest == Vector3.zero)
+        {
+            float now = -Vector3.SignedAngle(down, chest, len);
+            diveBodyRoll = diveRoll + Mathf.DeltaAngle(diveRoll, now);
+            diveDollRollRate = 0f;
+        }
+        else
+        {
+            float turned = -Vector3.SignedAngle(diveDollPrevChest, chest, len);
+            diveBodyRoll += turned;
+            diveDollRollRate = Mathf.Lerp(diveDollRollRate, turned * Mathf.Deg2Rad / Mathf.Max(dt, 1e-3f), 0.4f);
+        }
         diveDollPrevChest = chest;
-        diveDollRollRate = Mathf.Lerp(diveDollRollRate, rate, 0.4f);
+        float err = Mathf.Clamp(diveRoll - diveBodyRoll, -150f, 150f) * Mathf.Deg2Rad;
         if (Mathf.Abs(err) < 10f * Mathf.Deg2Rad && Mathf.Abs(diveDollRollRate) < 0.4f) return;
         float aim = Mathf.Clamp(err * 6f, -7f, 7f); // rad/s: 90 degrees off, rolling at about 7
         float dw = Mathf.Clamp((aim - diveDollRollRate) * 0.5f, -1.2f, 1.2f);
-        nm.Spin(body.transform, len * dw);
+        nm.Spin(body.transform, len * -dw); // (a + roll is a turn the other way about his length)
     }
 
     // Lets the pose go (his own physics from here).
@@ -476,9 +499,9 @@ public partial class Game
             if (lying) Play(Sfx.Land, heroPos, 0.8f);
         }
         // his roll: the camera's, as in the air
-        float roll = -Mathf.DeltaAngle(diveYaw, hCamYaw);
-        diveRoll = Mathf.LerpAngle(diveRoll, roll, 1f - Mathf.Exp(-8f * dt));
+        DiveRollFromCamera(dt, 8f);
         DiveDollFeed(st, dt);
+        DiveFire();
         // lying: up when you move, jump, sprint (or Get up: DivePress)
         bool wants = hStick.magnitude > 0.3f || hJumpReq || heroSprint;
         if (diveDollT > 0.6f && wants && st.Velocity.magnitude < 1.5f) { hJumpReq = false; DiveDollGetUp(); }
@@ -506,5 +529,55 @@ public partial class Game
         if (axis.sqrMagnitude < 1e-4f) return;
         var q = Quaternion.AngleAxis(diveArc, axis.normalized);
         for (int i = 0; i < pose.Length; i++) pose[i].R = q * pose[i].R;
+    }
+}
+
+// Max Payne 3's shootdodge, as near as this goes: time slows while he flies (back to the game's speed lying or hit),
+// his gun on where you look the whole dive (both arms turned at it, flying and lying; the fire button up and the
+// crosshair on), firing any time.
+public partial class Game
+{
+    float diveSlow = 1f;
+    const float kDiveSlow = 0.35f;
+
+    bool DiveFlying => (heroDiving && diveLandT < 0f) || (diveDoll && !diveDollLying);
+    bool DiveArmed => (heroDiving || diveDoll) && !kGuns[weapon % kGuns.Length].Fists;
+
+    // Each frame (Game.Update): the slow motion eased in and out (in real time); the game's own speed under it.
+    void DiveTime()
+    {
+        float want = DiveFlying && hero != null && !hero.Killed ? kDiveSlow : 1f;
+        if (want >= 1f && diveSlow >= 1f) return;
+        float k = 1f - Mathf.Exp(-(want < diveSlow ? 9f : 4f) * Time.unscaledDeltaTime);
+        diveSlow = Mathf.Lerp(diveSlow, want, k);
+        if (Mathf.Abs(diveSlow - want) < 0.01f) diveSlow = want;
+        Time.timeScale = paused ? 0f : speed * diveSlow;
+    }
+
+    void DiveFire()
+    {
+        if (!DiveArmed) return;
+        bool firing = hFireId != kNone || Input.GetKey(KeyCode.F); // (the mouse is hFireId: kMouse)
+        if (firing && Time.time >= heroNextFire) Fire();
+    }
+
+    // His arms turned so his hands point where you look (the gun's way): each upper arm by the turn from its hand's
+    // way to the aim's, all of it within 100 degrees of where the pose has them, none past 150 (through his body)
+    void DiveAimArms()
+    {
+        if (!DiveArmed || cam == null) return;
+        var body = hero.Body;
+        Vector3 target = cam.transform.position + cam.transform.forward * 25f;
+        foreach (var side in new[] { "Right", "Left" })
+        {
+            Transform up = body.Bone(side + "Arm"), hand = body.Bone(side + "Hand");
+            if (up == null || hand == null) continue;
+            Vector3 from = hand.position - up.position, to = target - up.position;
+            if (from.sqrMagnitude < 1e-4f || to.sqrMagnitude < 1e-4f) continue;
+            float angle = Vector3.Angle(from, to);
+            float w = 1f - Mathf.InverseLerp(100f, 150f, angle);
+            if (w <= 0f) continue;
+            up.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(from, to), w) * up.rotation;
+        }
     }
 }

@@ -1022,3 +1022,15 @@ files (default.xex, the three exported files, the archives) are picked by the la
     camera's roll taken from his body's heading now (diveYaw follows his body lying, forward dives), spun by the gap
     x 6 (at most 7 rad/s), half the difference from his smoothed roll rate a frame, at most 1.2.
   - The arms: the rifle poses whatever he holds.
+- The Quest build's failure (f4ad2d3) was Unity's licence (exit 198, "No license activation found"), not the code: the
+  failed job re-run. The user: "like Max Payne 3", and lying he turned once one way and no further: he should roll
+  round and round one way as the camera does.
+  - The roll the camera asks for is unwound (diveRollWant: minus each frame's camera yaw change, eased into
+    diveRoll); the poses take it wrapped; lying, his own roll is counted on from frame to frame (diveBodyRoll, from
+    his chest about his length) and steered toward it by the unwound gap (at most 150 degrees): the camera round and
+    round, he rolls over and over.
+  - Max Payne 3's shootdodge: he faces where you look and dives the stick's way (ahead face first, back on his back,
+    sideways across); time slows to 0.35 while he flies (eased in at 9/s, out at 4/s, in real time, times the menu's
+    speed), back lying or hit; the gun on where you look the whole dive (each upper arm turned so its hand points
+    at the aim, all within 100 degrees, none past 150; into the fed pose on Delirium, onto the drawn one animated);
+    the fire button and crosshair up, firing any time, lying too.

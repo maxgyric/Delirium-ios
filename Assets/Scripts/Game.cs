@@ -615,6 +615,7 @@ public partial class Game : MonoBehaviour
         foreach (var m in men) Mind(m, dt);
         EntsUpdate(dt); // (a GMod map's doors, lifts, trains, timers: before the hero, who rides them)
         if (heroOn) { HeroUpdate(dt); BikeUpdate(dt); }
+        DiveTime(); // (the dive's slow motion: HeroDive.cs)
         else Pointer();
         BotsUpdate(dt); // (the hostile men: Bots.cs)
         WaterUpdate(dt); // (floating, splashes: Water.cs)

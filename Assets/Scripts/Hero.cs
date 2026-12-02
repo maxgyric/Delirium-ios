@@ -817,6 +817,7 @@ public partial class Game
         }
         if (heroDiving && diveLandT < 0f) DiveArc(fA, new Vector3(heroVel.x, 0f, heroVel.z), heroVy, Time.deltaTime); // (his flight's arc: head up rising, down falling: HeroDive.cs)
         body.Apply(fA, drawPos, heroYaw);
+        if (heroDiving) DiveAimArms(); // (the gun on where you look: HeroDive.cs)
         // GTA V's lean into a turn: the faster he goes and the harder he turns, the more (about his feet)
         {
             float dtp = Mathf.Max(Time.deltaTime, 1e-4f);
@@ -1236,7 +1237,7 @@ public partial class Game
                     else if (heroMode == 0) heroAim = !heroAim;
                 }
                 else if (Vector2.Distance(f.Pos, BtnDrunk(w, h)) < kBtnR + 6f) { if (heroNoclip) hDownId = f.Id; else ToggleDrunk(); }
-                else if (heroAim && Vector2.Distance(f.Pos, BtnFire(w, h)) < kBtnR + 6f) hFireId = f.Id;
+                else if ((heroAim || DiveArmed) && Vector2.Distance(f.Pos, BtnFire(w, h)) < kBtnR + 6f) hFireId = f.Id;
                 else if (Vector2.Distance(f.Pos, BtnSprint(w, h)) < kBtnR + 6f) hSprintId = f.Id;
                 else if (Vector2.Distance(f.Pos, PadL(w, h)) < kStickR + 45f) hStickId = f.Id;
                 else
@@ -1328,7 +1329,7 @@ public partial class Game
         else Disc(BtnDrunk(w, h), kBtnR, heroDrunk ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Drunk");
         // Dive (the dive addon's, when you have it: HeroDive.cs), small, above Drunk
         if (GtaAnim.DiveOk && (heroMode == 0 || diveDoll)) Disc(BtnDive(w, h), kDiveR, heroDiving || diveDoll ? lit : knob * new Color(1f, 1f, 1f, 0.5f), heroDiving && diveLandT >= 0f || diveDoll ? "Get up" : "Dive");
-        if (heroAim)
+        if (heroAim || DiveArmed)
         {
             Disc(BtnFire(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, 0.6f), "Fire");
             Disc(new Vector2(w * 0.5f, h * 0.5f), 4f, new Color(1f, 1f, 1f, 0.9f)); // where the shot goes
