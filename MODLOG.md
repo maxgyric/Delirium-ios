@@ -940,3 +940,8 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - Diving into a man threw him far: it was a melee blow of (speed + up) x 60 kg m/s. Now the hero becomes a ragdoll
   0.9 m before him with his speed and his body hits the man (ragdolls of a size share Delirium's world and push each
   other); a hostile man on his clips is made a ragdoll first with a small push (8 kg x the dive's speed).
+- Second try (the user): the pose still turns the wrong ways (the roll's sign flipped now; the twist itself needs
+  Grand Theft Gmod's skeleton to check: the PC was off). A wall's hit and a man's start the ragdoll 0.2 m and a
+  frame's flight sooner (a jerk as the ragdoll met the wall; through the man, made inside him); the man is tested
+  against the dive's body line (hips to head), and gets a light shove (10 kg x speed) besides. Landed, he lies and
+  rolls over with the camera until Get up (the Dive button relabelled, or Jump): the stick no longer stands him up.

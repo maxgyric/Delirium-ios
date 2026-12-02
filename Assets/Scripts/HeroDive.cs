@@ -4,8 +4,8 @@
 // lying in the addon's pose; aiming, he rolls with your aim ("spinning": on his back looking ahead, on a side, on his
 // belly) as you turn the camera (aiming or not). What he hits on the way (a wall, an edge he catches, a man, the
 // ground too hard) is Delirium's: a ragdoll with his speed. A clean landing slides him to a stop on the floor; he lies
-// there until you move, jump, sprint or dive again, then gets up with GTA IV's get-up from where he lies (no ragdoll:
-// the user saw the ragdoll's flop on every landing).
+// there, rolling over with the camera as in the air, until Get up (the same button, or Jump), then gets up with GTA
+// IV's get-up from where he lies (no ragdoll: the user saw the ragdoll's flop on every landing).
 using UnityEngine;
 
 public partial class Game
@@ -19,7 +19,7 @@ public partial class Game
 
     void DivePress()
     {
-        if (heroDiving && diveLandT >= 0f) { DiveGetUp(); return; } // (lying: up again)
+        if (heroDiving && diveLandT >= 0f) { if (diveLandT > 0.3f) DiveGetUp(); return; } // (lying: Get up)
         if (!CanDive()) return;
         Vector3 stick = Quaternion.Euler(0f, hCamYaw, 0f) * new Vector3(hStick.x, 0f, hStick.y);
         Vector3 flat = new Vector3(heroVel.x, 0f, heroVel.z);
@@ -98,7 +98,8 @@ public partial class Game
         diveT += dt;
         // his roll with where you look (the addon's omni_roll: eye yaw less the dive's, + looking left): the camera's,
         // aiming or not
-        float roll = -Mathf.DeltaAngle(diveYaw, hCamYaw);
+        // (the user: it turned the wrong ways with the first sign)
+        float roll = Mathf.DeltaAngle(diveYaw, hCamYaw);
         diveRoll = Mathf.LerpAngle(diveRoll, roll, 1f - Mathf.Exp(-12f * dt));
         // into deep water: he swims (Water.cs)
         float lvl = WaterLevel(heroPos + Vector3.up * 0.3f, 1f, 30f);
@@ -118,7 +119,8 @@ public partial class Game
             Vector3 v = flat + Vector3.up * heroVy;
             // his head reaches past his mover (the pose lies along the dive): a wall ahead of it stops him
             Vector3 ahead = flat.sqrMagnitude > 0.01f ? flat.normalized : Quaternion.Euler(0f, diveYaw, 0f) * Vector3.forward;
-            if (diveT > 0.05f && heroPos.y > FloorUnder(heroPos + Vector3.up * 0.5f) + 0.12f && DiveWallAhead(ahead, flat.magnitude * dt + 0.55f))
+            // (0.2 m sooner than his head would touch, and a frame's flight more: else a jerk as the ragdoll met the wall)
+        if (diveT > 0.05f && heroPos.y > FloorUnder(heroPos + Vector3.up * 0.5f) + 0.12f && DiveWallAhead(ahead, flat.magnitude * dt * 2f + 0.75f))
             {
                 DiveHit("a wall", false);
                 return true;
@@ -128,9 +130,13 @@ public partial class Game
             foreach (var m in men)
             {
                 if (m == hero || m?.Body?.Hips == null || m.Killed) continue;
-                Vector3 to = m.Body.Hips.position - (heroPos + Vector3.up * 0.3f + ahead * 0.35f);
-                to.y *= 0.5f;
-                if (to.magnitude < 0.9f)
+                // his body's line (hips to head, along the dive) against the man's middle, 0.2 m and a frame's flight
+                // before they'd touch (a ragdoll made inside him went through him)
+                Vector3 from = heroPos + Vector3.up * 0.3f, mid = m.Body.Hips.position + Vector3.up * 0.25f;
+                float along = Mathf.Clamp(Vector3.Dot(mid - from, ahead), 0f, 0.8f);
+                Vector3 to = mid - (from + ahead * along);
+                to.y *= 0.6f;
+                if (to.magnitude < 0.35f + 0.2f + flat.magnitude * dt * 2f)
                 {
                     // a hostile man on his clips isn't a ragdoll yet: made one, barely pushed, for the body to meet
                     if (m.BotOf != null && m.BotOf.Mode == 0 && nm.Ragdoll(m.Body.transform, ahead * flat.magnitude * 8f))
@@ -138,6 +144,8 @@ public partial class Game
                         Outfit(m);
                         m.BotOf.Mode = 1;
                     }
+                    // and a light shove from the hit (his ragdoll meets the man's only in the world they share)
+                    else nm.MeleeHit(m.Body.transform, mid, ahead * flat.magnitude * 10f, heroPos + Vector3.up * 0.3f);
                     DiveHit(m.Body.name, false);
                     return true;
                 }
@@ -173,13 +181,14 @@ public partial class Game
             heroPos = cc.transform.position;
             if ((flags & CollisionFlags.Sides) != 0 && flat.magnitude > 3.5f && DiveWallAhead(flat, 0.4f)) { DiveHit("a wall, sliding", false); return true; }
             if ((flags & CollisionFlags.Below) == 0) { diveLandT = -1f; heroVy = 0f; } // (slid off an edge: falling again)
-            bool wants = hStick.magnitude > 0.3f || hJumpReq || heroSprint;
-            if (diveLandT > 0.5f && wants && flat.magnitude < 1.5f)
+            // lying there, rolling with the camera, till Get up (the button: DivePress; or Jump)
+            if (diveLandT > 0.3f && hJumpReq && flat.magnitude < 1.5f)
             {
                 hJumpReq = false;
                 DiveGetUp();
                 return true;
             }
+            hJumpReq = false;
         }
         heroGround = false;
         heroAir = 0f;

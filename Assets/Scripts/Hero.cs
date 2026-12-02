@@ -1319,7 +1319,7 @@ public partial class Game
         if (heroNoclip) Disc(BtnDrunk(w, h), kBtnR, hDownId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Down");
         else Disc(BtnDrunk(w, h), kBtnR, heroDrunk ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Drunk");
         // Dive (the dive addon's, when you have it: HeroDive.cs), small, above Drunk
-        if (GtaAnim.DiveOk && heroMode == 0) Disc(BtnDive(w, h), kDiveR, heroDiving ? lit : knob * new Color(1f, 1f, 1f, 0.5f), heroDiving && diveLandT >= 0f ? "Up" : "Dive");
+        if (GtaAnim.DiveOk && heroMode == 0) Disc(BtnDive(w, h), kDiveR, heroDiving ? lit : knob * new Color(1f, 1f, 1f, 0.5f), heroDiving && diveLandT >= 0f ? "Get up" : "Dive");
         if (heroAim)
         {
             Disc(BtnFire(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, 0.6f), "Fire");
