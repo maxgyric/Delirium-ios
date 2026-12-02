@@ -99,7 +99,9 @@ jobs:
 
   ipa:
     needs: unity
-    runs-on: macos-15
+    # (Intel: GitHub's arm64 Macs ran out twice, "not acquired by Runner ... capacity constraints"; the iPhone build
+    # is the same from either)
+    runs-on: macos-15-intel
     steps:
       - uses: actions/download-artifact@v4
         with:

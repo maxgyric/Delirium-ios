@@ -1001,3 +1001,4 @@ files (default.xex, the three exported files, the archives) are picked by the la
   x 7 rad/s, at most 7, less the turn he has from his hips last frame, at most 1.2 rad/s a frame), lying only about
   his length (the camera's roll). A hostile on clips within 0.6 m ahead is ragdolled for him to meet. A hard hit
   drops hold and follow and starts Balance.
+- iOS build: the ipa job failed twice with GitHub's 'not acquired by Runner' (arm64 Macs' capacity): it runs on macos-15-intel now.
