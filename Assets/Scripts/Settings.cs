@@ -30,6 +30,7 @@ public partial class Game
         fpsCap = PlayerPrefs.GetInt(kPrefCap, 60);
         uiZoom = uiZoomPending = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefUi, 1f), 0.6f, 1.5f);
         SpringBones.Enabled = PlayerPrefs.GetInt(kPrefSprings, 1) == 1;
+        DiveSettingsLoad();
         SettingsApply();
     }
 
@@ -143,6 +144,8 @@ public partial class Game
         bool sp = Tick(SpringBones.Enabled, "Physics bones");
         if (sp != SpringBones.Enabled) { SpringBones.Enabled = sp; SettingsSave(); }
         Info("Hair, breasts, skirts, tails and accessories swing: a VRM's own spring bones, or a file's extra bones picked by name (hair, breast, skirt, tail, earring...).");
+
+        DiveSettingsTab();
 
         Head("Sound");
         volume = Slide("Volume", volume, 0f, 1f);

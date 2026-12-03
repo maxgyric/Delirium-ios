@@ -18,10 +18,16 @@ public partial class Game
     float mp3T, mp3Yaw, mp3Head, mp3DrawYaw, mp3GetupYaw, mp3PrevPhase;
     // the flight: off the ground yet, coming down, the launch's phase (held at its top while he's up), where he aims
     // (follows the camera in the air: the pose turns between the launches', the way Max Payne 3 redirects), his travel
-    bool mp3Air, mp3Landing;
-    float mp3P, mp3Aim, mp3AirT;
+    bool mp3Air, mp3Landing, mp3Falling;
+    float mp3P, mp3Aim, mp3AirT, mp3Top;
     Vector3 mp3Vel;
-    const float kMp3G = 8f, kMp3Vy = 4.2f, kMp3Speed = 1.45f; // (gravity in the dive, the leap up, the travel kept)
+    const float kMp3G = 8f, kMp3Speed = 1.45f; // (gravity in the dive, the launch's travel at 100%)
+    // (Settings: Dive) how high he leaps (m) and how far (the launch's speed, 1 = 100%)
+    const string kPrefDiveHigh = "delirium.diveHeight", kPrefDiveFar = "delirium.diveDistance";
+    const float kDiveHighDefault = 1.1f;
+    float diveHigh = kDiveHighDefault, diveFar = 1f;
+    // a fall's end as hard as one off a ledge: Knock's high fall (from 4.5 m: Hero.cs)
+    const float kMp3Drop = 4.5f;
     GtaAnim.Mp3Prone mp3Getup;
     GtaAnim.Clip mp3Clip;
     // a pose faded from (the run's at the launch, the flight's at the landing, a side's when he rolls over) and the
@@ -71,7 +77,7 @@ public partial class Game
         heroYawVel = 0f;
         mp3Phase = 0;
         mp3T = mp3PrevPhase = mp3P = mp3AirT = 0f;
-        mp3Air = mp3Landing = false;
+        mp3Air = mp3Landing = mp3Falling = false;
         mp3Aim = mp3Yaw;
         mp3Vel = Vector3.zero;
         mp3Clip = Mp3GunSet.Launch[mp3Way];
@@ -128,8 +134,8 @@ public partial class Game
                     // off: up and away, the launch's speed kept through the air
                     mp3Air = true;
                     mp3AirT = 0f;
-                    heroVy = kMp3Vy;
-                    var v = gun.Travel[mp3Way] * kMp3Speed;
+                    heroVy = Mathf.Sqrt(2f * kMp3G * Mathf.Max(diveHigh, 0.05f));
+                    var v = gun.Travel[mp3Way] * kMp3Speed * diveFar;
                     mp3Vel = Quaternion.Euler(0f, mp3Yaw, 0f) * new Vector3(-v.y, 0f, v.x);
                 }
             }
@@ -161,7 +167,7 @@ public partial class Game
             bool below = (flags & CollisionFlags.Below) != 0 || cc.isGrounded;
             if (mp3Air && !mp3Landing && mp3AirT > 0.12f && below && heroVy <= 0f)
             {
-                if (heroVy < -10f) { DiveHit("the ground, hard", true); return true; }
+                // (how hard: Mp3Drop below, by the height fallen, however high the leap was set)
                 mp3Landing = true;
                 heroVy = -1f;
                 Play(Sfx.Land, heroPos, 1f);
@@ -185,11 +191,64 @@ public partial class Game
             heroVel = Vector3.zero;
             if (mp3Getup == null || mp3T >= mp3Getup.C.Dur) Mp3Up();
         }
+        if (Mp3Drop()) return true;
         heroGround = false;
         heroAir = 0f;
         heroFallFrom = heroPos.y;
         heroIntent = heroVelSlid = heroVel;
         return true;
+    }
+
+    // Falls in the dive, as off a ledge: the height from the top of each time off the floor (the leap's, however high
+    // it's set, or sliding off an edge lying) to where he comes down. Flying, he lands first (no high fall in the air:
+    // the user): from 4.5 m it's Delirium's. Down already (landed, lying, getting up) and going over an edge: the high
+    // fall in the air, as walking off it.
+    bool Mp3Drop()
+    {
+        var cc = HeroMover();
+        if (!cc.isGrounded)
+        {
+            if (!mp3Falling) { mp3Falling = true; mp3Top = heroPos.y; }
+            mp3Top = Mathf.Max(mp3Top, heroPos.y);
+            bool settled = mp3Phase > 0 || mp3Landing;
+            if (settled && mp3Top - heroPos.y > kMp3Drop && heroVy < -6f && !WaterBelow(heroPos, 8f)) { DiveHit("a fall off an edge", true); return true; }
+            return false;
+        }
+        if (!mp3Falling) return false;
+        mp3Falling = false;
+        if (mp3Top - heroPos.y > kMp3Drop && !WaterBelow(heroPos, 2f)) { DiveHit($"the ground from {mp3Top - heroPos.y:F1} m", true); return true; }
+        return false;
+    }
+
+    void DiveSettingsLoad()
+    {
+        diveHigh = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefDiveHigh, kDiveHighDefault), 0.2f, 8f);
+        diveFar = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefDiveFar, 1f), 0.3f, 3f);
+    }
+
+    // (Settings) the Max Payne 3 dive's height and distance
+    void DiveSettingsTab()
+    {
+        Head("Dive (Max Payne 3)");
+        float h = Mathf.Round(Slide("Leap height", diveHigh, 0.2f, 8f, " m") * 10f) / 10f;
+        float f = Mathf.Round(Slide("Distance", diveFar * 100f, 30f, 300f, "%")) / 100f;
+        if (Mathf.Abs(h - diveHigh) > 0.01f || Mathf.Abs(f - diveFar) > 0.004f)
+        {
+            diveHigh = h;
+            diveFar = f;
+            PlayerPrefs.SetFloat(kPrefDiveHigh, diveHigh);
+            PlayerPrefs.SetFloat(kPrefDiveFar, diveFar);
+            PlayerPrefs.Save();
+        }
+        Info("How high he leaps and how far he flies. A leap of more than 4.5 m lands as hard as a fall that high: Delirium's ragdoll.");
+        if (GUILayout.Button("Dive: default", btn, GUILayout.Height(30f)))
+        {
+            diveHigh = kDiveHighDefault;
+            diveFar = 1f;
+            PlayerPrefs.SetFloat(kPrefDiveHigh, diveHigh);
+            PlayerPrefs.SetFloat(kPrefDiveFar, diveFar);
+            PlayerPrefs.Save();
+        }
     }
 
     // Down from the flight: the prone poses' set lying most like he does now, his head where it is

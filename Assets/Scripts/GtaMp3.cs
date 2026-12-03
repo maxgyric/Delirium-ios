@@ -187,8 +187,9 @@ public static partial class GtaAnim
                 gun.LandHead[w] = h;
                 var lc = gun.Launch[w];
                 const int n = 38;
-                // the take-off: his feet off the floor (both feet and toes 10 cm over where they stood), after the
-                // run-up's steps (the mover moving) and the crouch (the hips' lowest then: the fallback)
+                // the take-off: his feet off the floor for good (both feet and toes 14 cm over where they stood, three
+                // frames running: the forward launch's run-up lifts both 10 cm for a step at f10), after the run-up's
+                // steps start (the mover moving); the crouch (the hips' lowest then) the fallback
                 int moving = 0;
                 for (int i = 1; i <= n; i++)
                 {
@@ -196,11 +197,12 @@ public static partial class GtaAnim
                     if (new Vector2(m.x, m.y).magnitude > 0.04f) { moving = i - 1; break; }
                 }
                 float foot0 = Pose(lc, 0f, scratch) ? Feet(scratch) : 0f, low = float.MaxValue;
-                int crouch = moving, off = -1;
+                int crouch = moving, off = -1, run = 0;
                 for (int i = moving; i <= n - 4; i++)
                 {
                     if (!Pose(lc, i / (float)n, scratch)) continue;
-                    if (off < 0 && Feet(scratch) > foot0 + 0.1f) off = i;
+                    run = Feet(scratch) > foot0 + 0.14f ? run + 1 : 0;
+                    if (off < 0 && run == 3) off = Mathf.Max(i - 3, moving);
                     if (off < 0 && scratch[0].P.y < low) { low = scratch[0].P.y; crouch = i; }
                 }
                 gun.TakeOff[w] = (off >= 0 ? off : Mathf.Min(crouch + 2, n - 6)) / (float)n;
