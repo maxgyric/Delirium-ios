@@ -341,6 +341,7 @@ public partial class Game
     void HeroUpdate(float dt)
     {
         sel = men.IndexOf(hero);
+        Mp3Ready(); // (Max Payne 3's poses worked out once they're in: GtaMp3.cs)
         HeroInput(dt);
         // his Rigidbody is only how Delirium learns his speed: never the physics' to move
         if (heroRb != null && !heroRb.isKinematic && !nm.State(hero.Body.transform).Ragdolled) heroRb.isKinematic = true;
@@ -697,7 +698,7 @@ public partial class Game
             speed = new Vector3(heroVel.x, 0f, heroVel.z).magnitude;
         }
         // diving (HeroDive.cs): the dive addon's poses
-        if (heroDiving) return DiveClip(out rate, out b, out w);
+        if (heroDiving) return mp3Dive ? Mp3PickClip(out rate, out b, out w) : DiveClip(out rate, out b, out w);
         // swimming (Water.cs): GTA V's clips if the addon has them, else the fall's
         if (heroSwim && !climbing)
         {
@@ -812,6 +813,14 @@ public partial class Game
         if (!heroGround || climbing || clAir != null || Mathf.Abs(dy) > 0.8f) { heroDrawY = heroPos.y; heroDrawYV = 0f; }
         else heroDrawY = Mathf.SmoothDamp(heroDrawY, heroPos.y, ref heroDrawYV, 0.07f, Mathf.Infinity, Mathf.Max(Time.deltaTime, 1e-4f));
         Vector3 drawPos = new Vector3(heroPos.x, heroDrawY, heroPos.z);
+        if (mp3Dive)
+        {
+            // Max Payne 3's dive (HeroMp3.cs): its own pose, facing its own way
+            if (!Mp3Pose()) return;
+            body.transform.SetPositionAndRotation(drawPos, Quaternion.Euler(0f, heroYaw, 0f));
+            body.Apply(fA, drawPos, heroYaw);
+            return;
+        }
         body.transform.SetPositionAndRotation(drawPos, Quaternion.Euler(0f, heroYaw, 0f));
         if (!GtaAnim.Pose(hCur, GtaAnim.At(hCur, hPhase), fA)) return;
         if (hCurB != null && hCurW > 0f && GtaAnim.Pose(hCurB, GtaAnim.At(hCurB, hPhase), fB)) GtaAnim.Blend(fA, fB, hCurW);
@@ -820,6 +829,7 @@ public partial class Game
             if (hPrevB != null && hPrevW > 0f && GtaAnim.Pose(hPrevB, GtaAnim.At(hPrevB, hPrevPhase), fB)) GtaAnim.Blend(fC, fB, hPrevW);
             GtaAnim.Blend(fA, fC, hFadeSmoothNow ? hFade * hFade * (3f - 2f * hFade) : hFade);
         }
+        Mp3FadeOut(); // (just up from Max Payne 3's dive: out of its last pose)
         if (heroDiving && diveLandT < 0f) DiveArc(fA, new Vector3(heroVel.x, 0f, heroVel.z), heroVy, Time.deltaTime); // (his flight's arc: head up rising, down falling: HeroDive.cs)
         body.Apply(fA, drawPos, heroYaw);
         if (heroDiving) DiveAimArms(); // (the gun on where you look: HeroDive.cs)
@@ -1234,7 +1244,7 @@ public partial class Game
                 else if (useTarget != null && Vector2.Distance(f.Pos, BtnUse(w, h)) < kBtnR + 6f) UseNow(); // a map's button, a door
                 else if (BikeTap(f.Pos, f.Id, w, h)) { } // Ride, Off (Gas and Brake are Jump's and Sprint's places)
                 else if (Vector2.Distance(f.Pos, BtnJump(w, h)) < kBtnR + 6f) { hJumpReq = true; hJumpId = f.Id; }
-                else if (GtaAnim.DiveOk && (heroMode == 0 || diveDoll) && Vector2.Distance(f.Pos, BtnDive(w, h)) < kDiveR + 6f) DivePress(); // (HeroDive.cs)
+                else if ((GtaAnim.DiveOk || GtaAnim.Mp3Ready) && (heroMode == 0 || diveDoll) && Vector2.Distance(f.Pos, BtnDive(w, h)) < kDiveR + 6f) DivePress(); // (HeroDive.cs)
                 else if (Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f)
                 {
                     // (fists: Punch is here, on the right; a gun: Aim)
@@ -1333,7 +1343,7 @@ public partial class Game
         if (heroNoclip) Disc(BtnDrunk(w, h), kBtnR, hDownId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Down");
         else Disc(BtnDrunk(w, h), kBtnR, heroDrunk ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Drunk");
         // Dive (the dive addon's, when you have it: HeroDive.cs), small, above Drunk
-        if (GtaAnim.DiveOk && (heroMode == 0 || diveDoll)) Disc(BtnDive(w, h), kDiveR, heroDiving || diveDoll ? lit : knob * new Color(1f, 1f, 1f, 0.5f), heroDiving && diveLandT >= 0f || diveDoll ? "Get up" : "Dive");
+        if ((GtaAnim.DiveOk || GtaAnim.Mp3Ready) && (heroMode == 0 || diveDoll)) Disc(BtnDive(w, h), kDiveR, heroDiving || diveDoll ? lit : knob * new Color(1f, 1f, 1f, 0.5f), heroDiving && diveLandT >= 0f || diveDoll || mp3Dive && mp3Phase == 1 ? "Get up" : "Dive");
         if (heroAim || DiveArmed)
         {
             Disc(BtnFire(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, 0.6f), "Fire");

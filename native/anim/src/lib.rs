@@ -7,6 +7,7 @@
 
 use bevy_math::{Quat, Vec3};
 pub mod mdl;
+pub mod mp3;
 use delirium_data::{anim, archive_key::ArchiveKey, img, model, resource, rpf, skeleton};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char};
@@ -885,6 +886,93 @@ pub unsafe extern "C" fn dv_add(path: *const c_char, prefix: *const c_char) -> i
     n
 }
 
+/// (Sandbox) Max Payne 3's skeleton and clips (mp3.rs) as a model beside Grand Theft Gmod's: its bones named as
+/// GMod's ValveBiped ones (Char_Pelvis is ValveBiped.Bip01_Pelvis...: extra_onto puts them on the addon's by name),
+/// inches, the clips turned from facing +Y to +X (the root's turn; the rest pose stays: extra_onto turns it by its
+/// thighs), their ground (0.955 m under the pelvis at rest: ROOT_DRIVER) at 0.
+fn mp3_model(bones: &[mp3::Bone], clips: &[mp3::Clip], prefix: &str) -> mdl::Mdl {
+    const INCH: f32 = 39.370_08;
+    const GROUND: f32 = 0.955;
+    let valve = |n: &str| -> String {
+        let t = n.strip_prefix("Char_").unwrap_or(n);
+        let t = match t {
+            "Spine3" => "Spine4",
+            "Neck" => "Neck1",
+            "Head" => "Head1",
+            x => x,
+        };
+        let known = ["Pelvis", "Spine", "Spine1", "Spine2", "Spine4", "Neck1", "Head1"];
+        let side = ["Clavicle", "UpperArm", "Forearm", "Hand", "Thigh", "Calf", "Foot", "Toe0", "Finger0", "Finger01", "Finger02", "Finger1",
+            "Finger11", "Finger12", "Finger2", "Finger21", "Finger22", "Finger3", "Finger31", "Finger32", "Finger4", "Finger41", "Finger42"];
+        let sided = |x: &str| x.len() > 2 && (x.starts_with("L_") || x.starts_with("R_")) && side.contains(&&x[2..]);
+        if n.starts_with("Char_") && (known.contains(&t) || sided(t)) { format!("ValveBiped.Bip01_{t}") } else { n.to_string() }
+    };
+    let turn = Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
+    let rest: Vec<(Vec3, Quat)> = bones.iter().map(|b| (Vec3::from(b.pos) * INCH, Quat::from_array(b.rot).normalize())).collect();
+    let mut anims = vec![];
+    for c in clips {
+        let mut frames = vec![rest.clone(); c.frames.max(1)];
+        for (kind, id, ch) in &c.tracks {
+            let Some(b) = bones.iter().position(|x| x.id == *id) else { continue };
+            for (f, fr) in frames.iter_mut().enumerate() {
+                let at = |k: usize| ch.get(k).and_then(|col| col.get(f).or(col.last())).copied().unwrap_or(0.0);
+                match (*kind, ch.len()) {
+                    (0, 3) => fr[b].0 = Vec3::new(at(0), at(1), at(2)) * INCH,
+                    (1, 4) => fr[b].1 = Quat::from_xyzw(at(0), at(1), at(2), at(3)).normalize(),
+                    _ => {}
+                }
+            }
+        }
+        for fr in frames.iter_mut() {
+            // the root: turned to face +X, its ground at 0
+            let (p, q) = fr[0];
+            fr[0] = (turn * (p + Vec3::Z * GROUND * INCH), (turn * q).normalize());
+        }
+        anims.push((format!("{prefix}{}", c.name), 30.0, frames));
+    }
+    let named = bones.iter().enumerate().map(|(i, b)| (valve(&b.name), b.parent, rest[i].0, rest[i].1)).collect();
+    mdl::Mdl::baked(named, anims)
+}
+
+/// (Sandbox) Max Payne 3's shootdodge (`path`: the file mp3dat makes out of your own game, or the game's folder
+/// itself: MaxPayne3.exe, pc/anim/clip.rpf, the peds' archive) beside Grand Theft Gmod's: each clip as
+/// "<prefix><clip name>" (mp3_mped_pstl_sd_launch_fwd). After dv_open. How many clips, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dv_add_mp3(path: *const c_char, prefix: *const c_char) -> i32 {
+    let text = |p: *const c_char| if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() };
+    let (path, prefix) = (text(path), text(prefix).to_ascii_lowercase());
+    let read = if Path::new(&path).is_dir() {
+        mp3::shootdodge(Path::new(&path))
+    } else {
+        std::fs::read(&path).map_err(|e| e.to_string()).and_then(|d| mp3::read_dat(&d))
+    };
+    let (bones, clips) = match read {
+        Ok(x) => x,
+        Err(e) => return fail(format!("dv_add_mp3 {path}: {e}")),
+    };
+    let m = mp3_model(&bones, &clips, &prefix);
+    let mut g = STATE_V.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(a) = g.as_mut() else { return fail("dv_add_mp3: call dv_open first") };
+    // each clip's travel (its mover: the clips face +Y, left is -X) as the clip data's way (x forward, y left m,
+    // turn left degrees; a sample every third frame, as the addon's): the dive's flight carried by it
+    for c in &clips {
+        let Some((_, _, ch)) = c.tracks.iter().find(|t| t.0 == 5 && t.1 == 0 && t.2.len() == 3) else { continue };
+        let at = |k: usize, f: usize| ch[k].get(f).or(ch[k].last()).copied().unwrap_or(0.0);
+        let mut curve = vec![];
+        for s in 0..=(c.frames.max(1) - 1) / 3 {
+            let f = (s * 3).min(c.frames.max(1) - 1);
+            curve.extend([at(1, f) - at(1, 0), -(at(0, f) - at(0, 0)), 0.0]);
+        }
+        let dur = (c.frames.max(2) - 1) as f32 / 30.0;
+        let k = curve.len() - 3;
+        let dist = (curve[k].powi(2) + curve[k + 1].powi(2)).sqrt();
+        a.meta.insert(format!("{prefix}{}", c.name), Meta { speed: dist / dur, dur, curve, from: "maxpayne3".into(), ..Default::default() });
+    }
+    let n = m.seqs.len() as i32;
+    a.extra.push(m);
+    n
+}
+
 /// (Sandbox) Every GTA V clip's name (the models' sequences, lower case), a line each, a tab and the GTA V dictionary
 /// it came from when the clip data says ("swimming@swim.ycd"), into `out` (`cap` bytes, 0-terminated, cut short if
 /// it's small): the whole text's length, or -1.
@@ -1263,5 +1351,47 @@ mod dive_test {
             let feet = ((w[lf].0 + w[rf].0) * 0.5 - w[pel].0).normalize();
             println!("{name:22} head-dir ({:5.2} {:5.2} {:5.2}) chest ({:5.2} {:5.2} {:5.2}) feet-dir ({:5.2} {:5.2} {:5.2}) pelvis z {:5.1} head z {:5.1}", up.x, up.y, up.z, front.x, front.y, front.z, feet.x, feet.y, feet.z, w[pel].0.z, w[head].0.z);
         }
+    }
+}
+
+#[cfg(test)]
+mod mp3_test {
+    use super::*;
+    // (with MP3_DAT and GTG_MDL set: Max Payne 3's shootdodge on Grand Theft Gmod's skeleton, facing +X)
+    #[test]
+    fn mp3_onto_gtg() {
+        let (Ok(d), Ok(g)) = (std::env::var("MP3_DAT"), std::env::var("GTG_MDL")) else { return };
+        let (bones, clips) = mp3::read_dat(&std::fs::read(d).unwrap()).unwrap();
+        let x = mp3_model(&bones, &clips, "");
+        let m = mdl::Mdl::read(std::fs::read(g).unwrap()).unwrap();
+        let parents: Vec<Option<usize>> = m.bones.iter().map(|b| b.parent).collect();
+        let idx = |n: &str| m.bones.iter().position(|b| b.name.ends_with(n)).unwrap();
+        let mut dump = String::new();
+        for (name, phase) in [("mped_pstl_sd_launch_fwd", 0.0), ("mped_pstl_sd_launch_fwd", 0.5), ("mped_pstl_sd_launch_fwd", 1.0), ("mped_pstl_sd_launch_bkw", 1.0),
+            ("mped_pstl_sd_launch_left", 1.0), ("mped_pstl_proneback_aimforward", 0.0), ("mped_pstl_proneforward_aimforward", 0.0), ("mped_pstl_proneleft_aimforward", 0.0),
+            ("mped_pstl_getup_faceup_start_aimfwd", 1.0)] {
+            let ai = x.seqs[name];
+            let mut a = mdl_animation(&x, ai).unwrap();
+            extra_onto(&m, &x, ai, &mut a).unwrap();
+            let f = ((a.frames - 1) as f32 * phase).round() as usize;
+            let mut local: Vec<Frame> = m.bones.iter().map(|b| (b.pos, b.quat)).collect();
+            for t in &a.tracks {
+                let v = t.sample(f);
+                match t.kind {
+                    anim::BONE_ROTATION => local[t.bone as usize].1 = Quat::from_xyzw(v[0], v[1], v[2], v[3]),
+                    anim::BONE_TRANSLATION => local[t.bone as usize].0 = Vec3::new(v[0], v[1], v[2]),
+                    _ => {}
+                }
+            }
+            let w = world(&parents, &local);
+            let (pel, head, lu, ru, lf, rf) = (idx("Pelvis"), idx("Head1"), idx("L_UpperArm"), idx("R_UpperArm"), idx("L_Foot"), idx("R_Foot"));
+            let up = (w[head].0 - w[pel].0).normalize();
+            let front = (w[lu].0 - w[ru].0).normalize().cross(up).normalize();
+            println!("{name:38} {phase:.1} head-dir ({:5.2} {:5.2} {:5.2}) chest ({:5.2} {:5.2} {:5.2}) pelvis z {:5.1} head z {:5.1} feet z {:5.1}", up.x, up.y, up.z, front.x, front.y, front.z, w[pel].0.z, w[head].0.z, w[lf].0.z.min(w[rf].0.z));
+            dump += &format!("{name}@{phase}");
+            for b in 0..m.bones.len() { dump += &format!(";{}:{:.2},{:.2},{:.2}", m.bones[b].name, w[b].0.x, w[b].0.y, w[b].0.z); }
+            dump += "\n";
+        }
+        if let Ok(p) = std::env::var("MP3_DUMP") { std::fs::write(p, dump).unwrap(); }
     }
 }

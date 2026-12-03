@@ -1053,3 +1053,42 @@ files (default.xex, the three exported files, the archives) are picked by the la
   it); sliding slower than 0.8 m/s into a wall he stops at it.
 - The user may buy Max Payne 3 (their own copy) for its shootdodge clips: RAGE like GTA IV/V; OpenIV opens its
   archives (textures, models), no animation export found: the clip format to be read from their files first.
+
+## Max Payne 3's shootdodge (the user bought the game for it: D:\Steam\steamapps\common\Max Payne 3)
+- Read from the user's copy (staged pc/anim/clip.rpf, MaxPayne3.exe, a ped's .rpf). RPF4: as RPF2/3 (16-byte entries
+  after 0x800, a name table), the table AES-256 ECB, 16 rounds a block, the key in MaxPayne3.exe at file offset
+  0x12a8cc4 (found by trial on the root entry: [0, n-1, 0x80000001, n-1]); offsets in 8-byte units
+  (& 0x7FFFFF00); resources "RSC\x05" version 0x23 + zlib (delirium_data::resource::parse reads them).
+- clip.rpf: 272 clip dictionaries (.wcd). The shootdodge: mped_{pstl,rifle}_core.wcd (sd_launch_{fwd,bkw,left,right,
+  bkwl,bkwr} + _aimup/_aimdown, 1.27 s each, take-off to lying on the floor, its mover carrying it ~5 m; the prone
+  poses (one frame): prone{back,forward,left,right}_aim{forward,left,right}{,up,down}, pronebackcrash,
+  pronebackleft/right, proneforwardleft/right), getups_{pstl,rifle}.wcd (getup_{faceup,facedown,faceleft,faceright}
+  _start_aim{fwd,left,right}, the _end_ halves, sd_quickgetups_*).
+- The format, worked out on the data and read off the game's own decoder (MaxPayne3.exe 0xe98f40, capstone):
+  crClipDictionary (atMap of 59 buckets: hash, crClipAnimation*, next); a clip: name at +8, its animation at +0x28,
+  start/end seconds +0x2c/+0x30 (an animation holds several clips one after another: they jump at the joins);
+  crAnimation: frames u16 at +8, duration +0xc, blocks at +0x28 (count u16 +0x2c); a block: size, 0, u16 0, u16
+  frames, u16 tracks; a track: id u32 (bone tag | kind << 16: 0 position, 1 rotation, 5/6 the mover), size u16
+  (words), four i16 word offsets of its channels from the track's start (negative: shared with an earlier one), four
+  channel kinds, a quaternion flag, the left-out component (1-4: w = +sqrt(1 - the rest)). Channels: 1 a float;
+  3 quantized (q, offset, u16 words, u16 bits); 4 indexed (q, offset, words of indices, words of table, index bits,
+  value bits; indices then the table); 7 chunks of 32 frames (c1 offset bits, c2 value bits, c3 low bits, chunks;
+  the offsets and the values word-aligned tables, then per frame: n zero bits and a 1, c3 more bits MSB first
+  (n << c3 | them), a sign bit if not 0; inc += d, v += inc). Checked: every rotation track of three dictionaries a
+  unit quaternion (4343/4343 mped_pstl_core), stick figures of the launches, prone poses and get-ups as a man.
+- The skeleton: a ped fragment's (strm_mp_dlc_spp.wft) 112 bones, 0xE0 each: name, parent, index/id (u16 at
+  0x14: the tracks' tags: Char_Pelvis 0xc018...), local position 0x20, rotation 0x40 (metres, Z up; the rest faces
+  -Y, the clips +Y; the ground 0.955 m under the pelvis: ROOT_DRIVER).
+- native/anim/src/mp3.rs reads all that; examples/mp3dat writes maxpayne3_shootdodge.dat (MP3S: the skeleton, 259
+  clips, 4.3 MB) from the game's folder; dv_add_mp3 (the file, or the folder itself) bakes it as a model beside
+  Grand Theft Gmod's (bones renamed ValveBiped.Bip01_*, inches, the root turned -90 about Z to face +X, the ground at
+  0) for extra_onto, each clip's mover as its clip data's way (a sample every third frame). Test mp3_onto_gtg:
+  launch_fwd ends on his belly head ahead (+X), launch_bkw / proneback on his back head behind, launch_left head to
+  the left (+Y), the poses on the ground.
+- HeroMp3.cs: Dive (with the file found: beside default.xex / the Grand Theft Gmod folder / a picked GMod folder)
+  launches the stick's way from the camera, carried by the clip's mover, aimed up / down by the camera's pitch; down:
+  the prone poses, his head kept where the launch left it, the two poses either side of the head's way wanted
+  blended (each pose drawn the way it aims: the camera's), up / down by pitch; past a side's reach he rolls to the
+  set that reaches (the back's go all round). Get up: the get-up start nearest how he lies (head, chest) and the
+  camera, then his own clips faded out of its last pose. Walls, men, a long fall: Delirium (DiveHit). The omni dive
+  stays for without the file.

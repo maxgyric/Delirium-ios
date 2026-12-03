@@ -41,8 +41,11 @@ public static partial class GtaAnim
     {
         var t = new Thread(() =>
         {
-            try { LoadDive(); }
+            try { if (!DiveOk) LoadDive(); }
             catch (Exception e) { Debug.LogWarning("[Hero] the dive: " + e.Message); }
+            // (and Max Payne 3's, if your copy's clips are there: GtaMp3.cs)
+            try { if (!Mp3Ok) LoadMp3(); }
+            catch (Exception e) { Debug.LogWarning("[Hero] Max Payne 3's shootdodge: " + e.Message); }
         }) { IsBackground = true, Name = "dive addon" };
         t.Start();
     }
@@ -133,7 +136,7 @@ public static partial class GtaAnim
     public static void DiveLookAgain(string[] roots)
     {
         DiveRoots = roots;
-        if (V && !DiveOk) LoadDiveSoon();
+        if (V && (!DiveOk || !Mp3Ok)) LoadDiveSoon();
     }
 
     static bool SmallFile(string f)

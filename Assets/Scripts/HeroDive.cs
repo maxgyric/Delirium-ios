@@ -27,14 +27,16 @@ public partial class Game
     }
 
     // (not "no GTA V start / stop / turn playing": running, one nearly always is, and Dive did nothing; it's cut short)
-    bool CanDive() => GtaAnim.DiveOk && heroOn && hero != null && !hero.Killed && heroMode == 0 && !heroNoclip && !heroSwim
+    bool CanDive() => (GtaAnim.DiveOk || GtaAnim.Mp3Ready) && heroOn && hero != null && !hero.Killed && heroMode == 0 && !heroNoclip && !heroSwim
         && !climbing && !riding && !vrOn && !heroDiving;
 
     void DivePress()
     {
         if (diveDoll) { if (diveDollT > 0.4f) DiveDollGetUp(); return; } // (lying on Delirium: Get up)
+        if (mp3Dive) { if (mp3Phase == 1 && mp3T > 0.3f) Mp3GetUp(); return; } // (Max Payne 3's: down, Get up)
         if (heroDiving && diveLandT >= 0f) { if (diveLandT > 0.3f) DiveGetUp(); return; } // (lying: Get up)
         if (!CanDive()) return;
+        if (GtaAnim.Mp3Ready) { Mp3DivePress(); return; } // (Max Payne 3's own clips: HeroMp3.cs)
         Vector3 stick = Quaternion.Euler(0f, hCamYaw, 0f) * new Vector3(hStick.x, 0f, hStick.y);
         Vector3 flat = new Vector3(heroVel.x, 0f, heroVel.z);
         Vector3 dir = stick.magnitude > 0.2f ? stick.normalized : flat.magnitude > 1f ? flat.normalized : Quaternion.Euler(0f, heroYaw, 0f) * Vector3.forward;
@@ -74,6 +76,7 @@ public partial class Game
     {
         if (!heroDiving) return;
         heroDiving = false;
+        mp3Dive = false;
         diveLandT = -1f;
         if (heroCC != null)
         {
@@ -120,6 +123,7 @@ public partial class Game
     {
         if (!heroDiving) return false;
         if (heroMode != 0 || hero == null) { DiveEnd(); return false; }
+        if (mp3Dive) return Mp3Walk(dt); // (Max Payne 3's: HeroMp3.cs)
         diveT += dt;
         // his roll with where you look (the addon's omni_roll: eye yaw less the dive's, + looking left): the camera's,
         // aiming or not

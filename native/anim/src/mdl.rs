@@ -72,6 +72,8 @@ pub struct Mdl {
     pub anims: Vec<AnimDesc>,
     /// sequence name (lower case) -> its (first) animation
     pub seqs: HashMap<String, usize>,
+    /// (not a .mdl: another game's clips, every frame's local frames already worked out: Max Payne 3's, mp3.rs)
+    baked: Vec<Vec<Vec<(Vec3, Quat)>>>,
 }
 
 const RAWPOS: u8 = 0x01;
@@ -125,11 +127,29 @@ impl Mdl {
             let first = i16_at(d, o + i32_at(d, o + 60)? as usize)?;
             if first >= 0 && (first as usize) < anims.len() { seqs.insert(name, first as usize); }
         }
-        Ok(Mdl { data, bones, anims, seqs })
+        Ok(Mdl { data, bones, anims, seqs, baked: vec![] })
+    }
+
+    /// A skeleton and its animations from elsewhere (each frame every bone's local position and rotation, Source's
+    /// way: inches), read as a .mdl's are; the sequences named as the animations
+    pub fn baked(bones: Vec<(String, Option<usize>, Vec3, Quat)>, anims: Vec<(String, f32, Vec<Vec<(Vec3, Quat)>>)>) -> Mdl {
+        let bones = bones.into_iter().map(|(name, parent, pos, quat)| Bone { name, parent, pos, quat, rot: Vec3::ZERO, posscale: Vec3::ZERO, rotscale: Vec3::ZERO }).collect();
+        let mut seqs = HashMap::new();
+        let mut descs = vec![];
+        let mut baked = vec![];
+        for (i, (name, fps, frames)) in anims.into_iter().enumerate() {
+            seqs.insert(name.to_ascii_lowercase(), i);
+            descs.push(AnimDesc { name, fps, flags: 0, frames: frames.len().max(1), at: 0, animindex: 0, sectionindex: 0, sectionframes: 0 });
+            baked.push(frames);
+        }
+        Mdl { data: vec![], bones, anims: descs, seqs, baked }
     }
 
     /// Animation `a`'s frame `f`: every bone's local frame (its parent's space)
     pub fn frame(&self, a: usize, f: usize) -> Result<Vec<(Vec3, Quat)>, String> {
+        if let Some(b) = self.baked.get(a).filter(|b| !b.is_empty()) {
+            return Ok(b[f.min(b.len() - 1)].clone());
+        }
         let d = &self.data;
         let ad = &self.anims[a];
         let mut out: Vec<(Vec3, Quat)> = self.bones.iter().map(|b| (b.pos, b.quat)).collect();
