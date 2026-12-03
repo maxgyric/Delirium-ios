@@ -155,6 +155,9 @@ public static partial class GtaAnim
         return null;
     }
 
+    // How high his feet are in a pose: the lower of the feet and toes (library space: y up)
+    static float Feet(Frame[] f) => Mathf.Min(Mathf.Min(f[3].P.y, f[4].P.y), Mathf.Min(f[7].P.y, f[8].P.y));
+
     // A pose's head way (library yaw: + right of +X, the way the clip faces and aims) and chest's up, from the
     // bones' places in it (Hips, the thighs, the neck).
     public static void Mp3Shape(Frame[] f, out float head, out float chest)
@@ -184,14 +187,25 @@ public static partial class GtaAnim
                 gun.LandHead[w] = h;
                 var lc = gun.Launch[w];
                 const int n = 38;
-                gun.TakeOff[w] = 0.2f;
+                // the take-off: his feet off the floor (both feet and toes 10 cm over where they stood), after the
+                // run-up's steps (the mover moving) and the crouch (the hips' lowest then: the fallback)
+                int moving = 0;
                 for (int i = 1; i <= n; i++)
                 {
                     var m = Motion(lc, i / (float)n);
-                    if (new Vector2(m.x, m.y).magnitude > 0.04f) { gun.TakeOff[w] = (i - 1) / (float)n; break; }
+                    if (new Vector2(m.x, m.y).magnitude > 0.04f) { moving = i - 1; break; }
                 }
-                Vector3 m0 = Motion(lc, gun.TakeOff[w]), m1 = Motion(lc, 1f);
-                float tAir = Mathf.Max((1f - gun.TakeOff[w]) * lc.Dur, 0.1f);
+                float foot0 = Pose(lc, 0f, scratch) ? Feet(scratch) : 0f, low = float.MaxValue;
+                int crouch = moving, off = -1;
+                for (int i = moving; i <= n - 4; i++)
+                {
+                    if (!Pose(lc, i / (float)n, scratch)) continue;
+                    if (off < 0 && Feet(scratch) > foot0 + 0.1f) off = i;
+                    if (off < 0 && scratch[0].P.y < low) { low = scratch[0].P.y; crouch = i; }
+                }
+                gun.TakeOff[w] = (off >= 0 ? off : Mathf.Min(crouch + 2, n - 6)) / (float)n;
+                Vector3 m0 = Motion(lc, moving / (float)n), m1 = Motion(lc, 1f);
+                float tAir = Mathf.Max((1f - moving / (float)n) * lc.Dur, 0.1f);
                 gun.Travel[w] = new Vector2(m1.x - m0.x, m1.y - m0.y) / tAir;
                 if (gun.Travel[w].magnitude < 1f) gun.Travel[w] = new Vector2(Mathf.Cos(Mp3WayAngle[w] * Mathf.Deg2Rad), -Mathf.Sin(Mp3WayAngle[w] * Mathf.Deg2Rad)) * 4.5f;
                 float top = float.MinValue;

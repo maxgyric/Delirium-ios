@@ -21,7 +21,7 @@ public partial class Game
     bool mp3Air, mp3Landing;
     float mp3P, mp3Aim, mp3AirT;
     Vector3 mp3Vel;
-    const float kMp3G = 8f, kMp3Vy = 3f, kMp3Speed = 1.15f; // (gravity in the dive, the leap up, the travel kept)
+    const float kMp3G = 8f, kMp3Vy = 4.2f, kMp3Speed = 1.45f; // (gravity in the dive, the leap up, the travel kept)
     GtaAnim.Mp3Prone mp3Getup;
     GtaAnim.Clip mp3Clip;
     // a pose faded from (the run's at the launch, the flight's at the landing, a side's when he rolls over) and the
@@ -123,7 +123,7 @@ public partial class Game
                 mp3PrevPhase = mp3P;
                 move = Quaternion.Euler(0f, mp3Yaw, 0f) * new Vector3(-(m1.y - m0.y), 0f, m1.x - m0.x);
                 heroVy = grounded && heroVy <= 0f ? -1f : heroVy - kMp3G * dt;
-                if (mp3P >= gun.TakeOff[mp3Way] + 0.03f)
+                if (mp3P >= gun.TakeOff[mp3Way])
                 {
                     // off: up and away, the launch's speed kept through the air
                     mp3Air = true;

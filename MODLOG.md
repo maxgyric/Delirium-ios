@@ -1102,3 +1102,6 @@ files (default.xex, the three exported files, the archives) are picked by the la
   turned 180 (its +X travel is his left). A rifle's launches are only its arms (10 tracks: the rifle held on the
   pistol's dive) and some prone poses miss the fingers: mp3_fill makes them whole from the pistol's clip / the
   rifle's aimforward pose (root and mover from the base).
+- The take-off is now his feet leaving the floor (feet and toes 10 cm over where they stood, after the mover starts;
+  fallback: the crouch's lowest + 2 frames), not the mover starting (f7, still in the run-up's crouch: he flew off
+  bent). Higher and farther, as asked: the leap 4.2 m/s up (gravity 8: ~1.1 m, ~1 s up), the launch's speed x1.45.
