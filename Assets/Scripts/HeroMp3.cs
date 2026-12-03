@@ -200,9 +200,8 @@ public partial class Game
     }
 
     // Falls in the dive, as off a ledge: the height from the top of each time off the floor (the leap's, however high
-    // it's set, or sliding off an edge lying) to where he comes down. Flying, he lands first (no high fall in the air:
-    // the user): from 4.5 m it's Delirium's. Down already (landed, lying, getting up) and going over an edge: the high
-    // fall in the air, as walking off it.
+    // it's set, or sliding off an edge lying) to where he touches down. Never a high fall in the air (the user): it's
+    // when he touches the ground, from 4.5 m, that it's Delirium's.
     bool Mp3Drop()
     {
         var cc = HeroMover();
@@ -210,8 +209,6 @@ public partial class Game
         {
             if (!mp3Falling) { mp3Falling = true; mp3Top = heroPos.y; }
             mp3Top = Mathf.Max(mp3Top, heroPos.y);
-            bool settled = mp3Phase > 0 || mp3Landing;
-            if (settled && mp3Top - heroPos.y > kMp3Drop && heroVy < -6f && !WaterBelow(heroPos, 8f)) { DiveHit("a fall off an edge", true); return true; }
             return false;
         }
         if (!mp3Falling) return false;

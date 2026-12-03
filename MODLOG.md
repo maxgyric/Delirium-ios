@@ -1110,6 +1110,6 @@ files (default.xex, the three exported files, the archives) are picked by the la
   and toes 14 cm over where they stood three frames running.
 - Settings > Dive (Max Payne 3): leap height (0.2-8 m, default 1.1: the leap's speed sqrt(2 g h)) and distance
   (30-300% of the launch's speed x1.45). Falls in the dive (Mp3Drop) go by the height fallen from the top of each time
-  off the floor, as a ledge's: from 4.5 m the landing is Delirium's (a leap set that high lands hard), and down
-  already (landed, sliding, lying, getting up) going over an edge it's the high fall in the air, as walking off it
-  (it wasn't: no ragdoll on the "second" landing).
+  off the floor, as a ledge's: from 4.5 m the landing is Delirium's (a leap set that high lands hard), also after
+  sliding off an edge landed / lying / getting up (it wasn't: no ragdoll on the "second" landing). Only when he
+  touches the ground: never the high fall in the air (the user).
