@@ -16,6 +16,12 @@ public partial class Game
     int mp3Phase;      // 0 launching (flying), 1 down (prone), 2 getting up
     int mp3Way, mp3Gun, mp3Set;
     float mp3T, mp3Yaw, mp3Head, mp3DrawYaw, mp3GetupYaw, mp3PrevPhase;
+    // the flight: off the ground yet, coming down, the launch's phase (held at its top while he's up), where he aims
+    // (follows the camera in the air: the pose turns between the launches', the way Max Payne 3 redirects), his travel
+    bool mp3Air, mp3Landing;
+    float mp3P, mp3Aim, mp3AirT;
+    Vector3 mp3Vel;
+    const float kMp3G = 8f, kMp3Vy = 3f, kMp3Speed = 1.15f; // (gravity in the dive, the leap up, the travel kept)
     GtaAnim.Mp3Prone mp3Getup;
     GtaAnim.Clip mp3Clip;
     // a pose faded from (the run's at the launch, the flight's at the landing, a side's when he rolls over) and the
@@ -64,7 +70,10 @@ public partial class Game
         heroYaw = mp3Yaw;
         heroYawVel = 0f;
         mp3Phase = 0;
-        mp3T = mp3PrevPhase = 0f;
+        mp3T = mp3PrevPhase = mp3P = mp3AirT = 0f;
+        mp3Air = mp3Landing = false;
+        mp3Aim = mp3Yaw;
+        mp3Vel = Vector3.zero;
         mp3Clip = Mp3GunSet.Launch[mp3Way];
         mp3Dive = heroDiving = true;
         diveT = 0f;
@@ -102,32 +111,62 @@ public partial class Game
         bool grounded = cc.isGrounded;
         if (mp3Phase == 0)
         {
-            var c = Mp3GunSet.Launch[mp3Way];
-            float phase = Mathf.Clamp01(mp3T / Mathf.Max(c.Dur, 0.1f));
-            // the clip's travel (x ahead, y left) since last frame, in the world
-            Vector3 m0 = GtaAnim.Motion(c, mp3PrevPhase), m1 = GtaAnim.Motion(c, phase);
-            mp3PrevPhase = phase;
-            Vector3 d = Quaternion.Euler(0f, mp3Yaw, 0f) * new Vector3(-(m1.y - m0.y), 0f, m1.x - m0.x);
-            heroVy = grounded && heroVy <= 0f ? -1f : heroVy - 9.81f * dt;
-            Vector3 flat = dt > 0f ? d / dt : Vector3.zero;
+            var gun = Mp3GunSet;
+            var c = gun.Launch[mp3Way];
+            float dur = Mathf.Max(c.Dur, 0.1f);
+            Vector3 move;
+            if (!mp3Air)
+            {
+                // the run-up: the clip's own steps (its mover), till his feet leave the floor
+                mp3P = Mathf.Min(mp3P + dt / dur, 1f);
+                Vector3 m0 = GtaAnim.Motion(c, mp3PrevPhase), m1 = GtaAnim.Motion(c, mp3P);
+                mp3PrevPhase = mp3P;
+                move = Quaternion.Euler(0f, mp3Yaw, 0f) * new Vector3(-(m1.y - m0.y), 0f, m1.x - m0.x);
+                heroVy = grounded && heroVy <= 0f ? -1f : heroVy - kMp3G * dt;
+                if (mp3P >= gun.TakeOff[mp3Way] + 0.03f)
+                {
+                    // off: up and away, the launch's speed kept through the air
+                    mp3Air = true;
+                    mp3AirT = 0f;
+                    heroVy = kMp3Vy;
+                    var v = gun.Travel[mp3Way] * kMp3Speed;
+                    mp3Vel = Quaternion.Euler(0f, mp3Yaw, 0f) * new Vector3(-v.y, 0f, v.x);
+                }
+            }
+            else if (!mp3Landing)
+            {
+                // flying: the launch up to its top and held there till the floor comes; aiming where you look
+                mp3AirT += dt;
+                mp3P = Mathf.Min(mp3P + dt / dur, gun.Peak[mp3Way]);
+                mp3Aim = Mathf.MoveTowardsAngle(mp3Aim, hCamYaw, 720f * dt);
+                heroVy -= kMp3G * dt;
+                move = mp3Vel * dt;
+            }
+            else
+            {
+                // down: the launch's end (onto the floor), sliding to a stop
+                mp3P = Mathf.Min(mp3P + dt / dur, 1f);
+                mp3Vel = Vector3.MoveTowards(mp3Vel, Vector3.zero, 7f * dt);
+                heroVy = grounded ? -1f : heroVy - kMp3G * dt;
+                move = mp3Vel * dt;
+            }
+            Vector3 flat = dt > 0f ? move / dt : Vector3.zero;
             // a wall ahead (his body flies a little ahead of the mover), a man in the way: Delirium's
-            if (phase > 0.15f && flat.magnitude > 1f && DiveWallAhead(flat, flat.magnitude * dt * 2f + 0.6f)) { DiveHit("a wall", false); return true; }
-            if (phase > 0.1f && Mp3ManAhead(flat, dt)) return true;
-            var flags = cc.Move(d + Vector3.up * heroVy * dt);
+            if (mp3Air && !mp3Landing && flat.magnitude > 1f && DiveWallAhead(flat, flat.magnitude * dt * 2f + 0.6f)) { DiveHit("a wall", false); return true; }
+            if (mp3Air && !mp3Landing && Mp3ManAhead(flat, dt)) return true;
+            var flags = cc.Move(move + Vector3.up * heroVy * dt);
             heroPos = cc.transform.position;
             heroVel = flat;
-            if ((flags & CollisionFlags.Below) != 0 && heroVy < -8.5f) { DiveHit("the ground, hard", true); return true; }
-            if (phase >= 1f && (cc.isGrounded || (flags & CollisionFlags.Below) != 0))
+            if ((flags & CollisionFlags.Above) != 0 && heroVy > 0f) heroVy = 0f;
+            bool below = (flags & CollisionFlags.Below) != 0 || cc.isGrounded;
+            if (mp3Air && !mp3Landing && mp3AirT > 0.12f && below && heroVy <= 0f)
             {
-                // down: the prone poses, lying as the launch left him
-                Mp3Snapshot(0.25f);
-                mp3Phase = 1;
-                mp3T = 0f;
-                mp3Set = Mp3GunSet.LandSet[mp3Way];
-                mp3Head = mp3Yaw + Mp3GunSet.LandHead[mp3Way];
-                heroVel = Vector3.zero;
+                if (heroVy < -10f) { DiveHit("the ground, hard", true); return true; }
+                mp3Landing = true;
+                heroVy = -1f;
                 Play(Sfx.Land, heroPos, 1f);
             }
+            if (mp3Landing && mp3P >= 1f) Mp3Lie();
         }
         else if (mp3Phase == 1)
         {
@@ -150,6 +189,39 @@ public partial class Game
         heroAir = 0f;
         heroFallFrom = heroPos.y;
         heroIntent = heroVelSlid = heroVel;
+        return true;
+    }
+
+    // Down from the flight: the prone poses' set lying most like he does now, his head where it is
+    void Mp3Lie()
+    {
+        Mp3Buffers();
+        GtaAnim.Mp3Shape(mp3Last, out float h, out float ch);
+        int set = mp3Set;
+        float best = float.MaxValue;
+        foreach (var p in Mp3GunSet.Prone)
+        {
+            float d = Mathf.Abs(Mathf.DeltaAngle(p.Head, h)) / 90f + Mathf.Abs(p.Chest - ch) * 2f;
+            if (d < best) { best = d; set = p.Set; }
+        }
+        Mp3Snapshot(0.2f);
+        mp3Phase = 1;
+        mp3T = 0f;
+        mp3Set = set;
+        mp3Head = mp3DrawYaw + h;
+        heroVel = mp3Vel = Vector3.zero;
+    }
+
+    // A launch's pose (aimed up or down by the camera) at a phase: held at its own top while he flies
+    bool Mp3PoseWay(GtaAnim.Mp3Gun gun, int w, float phase, GtaAnim.Frame[] dst, float wUp, float wDown)
+    {
+        var c = gun.Launch[w];
+        if (c == null || !c.Ok) return false;
+        float p = mp3Air && !mp3Landing ? Mathf.Min(phase, Mathf.Max(gun.Peak[w], gun.Peak[mp3Way])) : phase;
+        if (!GtaAnim.Pose(c, p, dst)) return false;
+        var pc = wUp > 0f ? gun.LaunchUp[w] : gun.LaunchDown[w];
+        float pw = wUp > 0f ? wUp : wDown;
+        if (pw > 0.01f && pc != null && pc.Ok && GtaAnim.Pose(pc, p, mp3Scratch)) GtaAnim.Blend(dst, mp3Scratch, pw);
         return true;
     }
 
@@ -256,13 +328,22 @@ public partial class Game
         float wUp = Mathf.Clamp01(-aimPitch / 35f), wDown = Mathf.Clamp01(aimPitch / 30f);
         if (mp3Phase == 0)
         {
-            var c = gun.Launch[mp3Way];
-            float phase = Mathf.Clamp01(mp3T / Mathf.Max(c.Dur, 0.1f));
-            if (!GtaAnim.Pose(c, phase, fA)) return false;
-            var pc = wUp > 0f ? gun.LaunchUp[mp3Way] : gun.LaunchDown[mp3Way];
-            float pw = wUp > 0f ? wUp : wDown;
-            if (pw > 0f && pc != null && pc.Ok && GtaAnim.Pose(pc, phase, fB)) GtaAnim.Blend(fA, fB, pw);
-            mp3DrawYaw = mp3Yaw;
+            // the launch whose travel from where he aims is his (the two either side, blended): aiming round in the
+            // air he turns from one to the next (onto his back aiming behind, on his side aiming across)
+            float rel = Mathf.DeltaAngle(mp3Aim, mp3Yaw + GtaAnim.Mp3WayAngle[mp3Way]);
+            int wa = -1, wb = -1;
+            float dA = float.MaxValue, dB = float.MinValue;
+            for (int w = 0; w < 6; w++)
+            {
+                if (gun.Launch[w] == null || !gun.Launch[w].Ok) continue;
+                float d = Mathf.DeltaAngle(GtaAnim.Mp3WayAngle[w], rel);
+                if (d >= 0f && d < dA) { dA = d; wa = w; }
+                if (d < 0f && d > dB) { dB = d; wb = w; }
+            }
+            if (wa < 0) { wa = wb; wb = -1; }
+            if (wa < 0 || !Mp3PoseWay(gun, wa, mp3P, fA, wUp, wDown)) return false;
+            if (wb >= 0 && dA > 0.5f && dA < 1000f && Mp3PoseWay(gun, wb, mp3P, fC, wUp, wDown)) GtaAnim.Blend(fA, fC, dA / (dA - dB));
+            mp3DrawYaw = mp3Aim;
         }
         else if (mp3Phase == 1)
         {

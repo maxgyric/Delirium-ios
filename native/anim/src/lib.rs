@@ -890,6 +890,33 @@ pub unsafe extern "C" fn dv_add(path: *const c_char, prefix: *const c_char) -> i
 /// GMod's ValveBiped ones (Char_Pelvis is ValveBiped.Bip01_Pelvis...: extra_onto puts them on the addon's by name),
 /// inches, the clips turned from facing +Y to +X (the root's turn; the rest pose stays: extra_onto turns it by its
 /// thighs), their ground (0.955 m under the pelvis at rest: ROOT_DRIVER) at 0.
+/// A rifle's clips that are only its arms (its launches: the rifle held on the pistol's dive) or miss bones (some
+/// prone poses: the fingers) made whole: the rest from its "aimforward" pose or the pistol's same clip.
+fn mp3_fill(clips: &mut [mp3::Clip]) {
+    let names: HashMap<String, usize> = clips.iter().enumerate().map(|(i, c)| (c.name.clone(), i)).collect();
+    for i in 0..clips.len() {
+        let n = clips[i].name.clone();
+        if !n.contains("_rifle_") { continue; }
+        let overlay = clips[i].tracks.len() < 20;
+        let fwd = n.find("_aim").map(|k| format!("{}_aimforward", &n[..k]));
+        let base = fwd.iter().filter(|f| **f != n).filter_map(|f| names.get(f)).find(|&&j| clips[j].tracks.len() >= 40)
+            .or_else(|| names.get(&n.replace("_rifle_", "_pstl_")).filter(|&&j| clips[j].tracks.len() >= 40))
+            .copied();
+        let Some(j) = base else { continue };
+        if overlay { clips[i].tracks.retain(|t| t.1 != 0); }
+        let (frames, bf) = (clips[i].frames.max(1), clips[j].frames.max(1));
+        let have: std::collections::HashSet<(u8, u16)> = clips[i].tracks.iter().map(|t| (t.0, t.1)).collect();
+        let add: Vec<_> = clips[j].tracks.iter().filter(|t| !have.contains(&(t.0, t.1))).map(|(k, b, ch)| {
+            let col = ch.iter().map(|c| (0..frames).map(|f| {
+                let g = if frames > 1 { ((f * (bf - 1)) as f32 / (frames - 1) as f32).round() as usize } else { 0 };
+                c.get(g).or(c.last()).copied().unwrap_or(0.0)
+            }).collect()).collect();
+            (*k, *b, col)
+        }).collect();
+        clips[i].tracks.extend(add);
+    }
+}
+
 fn mp3_model(bones: &[mp3::Bone], clips: &[mp3::Clip], prefix: &str) -> mdl::Mdl {
     const INCH: f32 = 39.370_08;
     const GROUND: f32 = 0.955;
@@ -946,10 +973,11 @@ pub unsafe extern "C" fn dv_add_mp3(path: *const c_char, prefix: *const c_char) 
     } else {
         std::fs::read(&path).map_err(|e| e.to_string()).and_then(|d| mp3::read_dat(&d))
     };
-    let (bones, clips) = match read {
+    let (bones, mut clips) = match read {
         Ok(x) => x,
         Err(e) => return fail(format!("dv_add_mp3 {path}: {e}")),
     };
+    mp3_fill(&mut clips);
     let m = mp3_model(&bones, &clips, &prefix);
     let mut g = STATE_V.lock().unwrap_or_else(|e| e.into_inner());
     let Some(a) = g.as_mut() else { return fail("dv_add_mp3: call dv_open first") };
@@ -958,10 +986,15 @@ pub unsafe extern "C" fn dv_add_mp3(path: *const c_char, prefix: *const c_char) 
     for c in &clips {
         let Some((_, _, ch)) = c.tracks.iter().find(|t| t.0 == 5 && t.1 == 0 && t.2.len() == 3) else { continue };
         let at = |k: usize, f: usize| ch[k].get(f).or(ch[k].last()).copied().unwrap_or(0.0);
+        // in the mover's own frame (the poses are: the left launch's mover is turned round, its travel +X its left)
+        let q0 = c.tracks.iter().find(|t| t.0 == 6 && t.1 == 0 && t.2.len() == 4)
+            .map(|(_, _, q)| Quat::from_xyzw(q[0][0], q[1][0], q[2][0], q[3][0]).normalize()).unwrap_or(Quat::IDENTITY);
+        let back = q0.inverse();
         let mut curve = vec![];
         for s in 0..=(c.frames.max(1) - 1) / 3 {
             let f = (s * 3).min(c.frames.max(1) - 1);
-            curve.extend([at(1, f) - at(1, 0), -(at(0, f) - at(0, 0)), 0.0]);
+            let d = back * Vec3::new(at(0, f) - at(0, 0), at(1, f) - at(1, 0), 0.0);
+            curve.extend([d.y, -d.x, 0.0]);
         }
         let dur = (c.frames.max(2) - 1) as f32 / 30.0;
         let k = curve.len() - 3;
@@ -1357,11 +1390,26 @@ mod dive_test {
 #[cfg(test)]
 mod mp3_test {
     use super::*;
+    // (with MP3_DAT set) a rifle's launches made whole from the pistol's
+    #[test]
+    fn mp3_rifle_filled() {
+        let Ok(d) = std::env::var("MP3_DAT") else { return };
+        let (_, mut clips) = mp3::read_dat(&std::fs::read(d).unwrap()).unwrap();
+        mp3_fill(&mut clips);
+        for n in ["mped_rifle_sd_launch_fwd", "mped_rifle_sd_launch_left", "mped_rifle_proneback_aimleft", "mped_pstl_sd_launch_fwd"] {
+            let c = clips.iter().find(|c| c.name == n).unwrap();
+            let mv = c.tracks.iter().find(|t| t.0 == 5).map(|t| (t.2[0][c.frames - 1] - t.2[0][0], t.2[1][c.frames - 1] - t.2[1][0]));
+            println!("{n}: {} tracks, mover {mv:?}", c.tracks.len());
+            assert!(c.tracks.len() >= 58);
+        }
+    }
+
     // (with MP3_DAT and GTG_MDL set: Max Payne 3's shootdodge on Grand Theft Gmod's skeleton, facing +X)
     #[test]
     fn mp3_onto_gtg() {
         let (Ok(d), Ok(g)) = (std::env::var("MP3_DAT"), std::env::var("GTG_MDL")) else { return };
-        let (bones, clips) = mp3::read_dat(&std::fs::read(d).unwrap()).unwrap();
+        let (bones, mut clips) = mp3::read_dat(&std::fs::read(d).unwrap()).unwrap();
+        mp3_fill(&mut clips);
         let x = mp3_model(&bones, &clips, "");
         let m = mdl::Mdl::read(std::fs::read(g).unwrap()).unwrap();
         let parents: Vec<Option<usize>> = m.bones.iter().map(|b| b.parent).collect();
@@ -1369,7 +1417,7 @@ mod mp3_test {
         let mut dump = String::new();
         for (name, phase) in [("mped_pstl_sd_launch_fwd", 0.0), ("mped_pstl_sd_launch_fwd", 0.5), ("mped_pstl_sd_launch_fwd", 1.0), ("mped_pstl_sd_launch_bkw", 1.0),
             ("mped_pstl_sd_launch_left", 1.0), ("mped_pstl_proneback_aimforward", 0.0), ("mped_pstl_proneforward_aimforward", 0.0), ("mped_pstl_proneleft_aimforward", 0.0),
-            ("mped_pstl_getup_faceup_start_aimfwd", 1.0)] {
+            ("mped_pstl_getup_faceup_start_aimfwd", 1.0), ("mped_rifle_sd_launch_fwd", 0.7), ("mped_rifle_sd_launch_fwd", 1.0), ("mped_rifle_proneback_aimleft", 0.0)] {
             let ai = x.seqs[name];
             let mut a = mdl_animation(&x, ai).unwrap();
             extra_onto(&m, &x, ai, &mut a).unwrap();

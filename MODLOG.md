@@ -1092,3 +1092,13 @@ files (default.xex, the three exported files, the archives) are picked by the la
   set that reaches (the back's go all round). Get up: the get-up start nearest how he lies (head, chest) and the
   camera, then his own clips faded out of its last pose. Walls, men, a long fall: Delirium (DiveHit). The omni dive
   stays for without the file.
+- Fixes after the first try (he dropped instead of flying, the left launch went right, a rifle's dive didn't play):
+  the launches are MP3's at floor level (the root rises ~0.5 m, f28 its top, f38 lying; the mover starts at f7, flat:
+  the game's capsule does the flight). Now: the clip's steps up to the take-off (Mp3Analyze: the mover starting), then
+  a leap (3 m/s up, gravity 8 in the dive) carrying the launch's speed x1.15, the pose up to its top (the hips'
+  highest) held while he's up, the rest (onto the floor) once he lands, then the prone set lying most like his last
+  pose. In the air he aims where you look: the pose blends the two launches whose travel-from-aim brackets his (the
+  redirectlaunch clips' idea). The mover's rotation (track kind 6) frames the travel: the left launch's mover is
+  turned 180 (its +X travel is his left). A rifle's launches are only its arms (10 tracks: the rifle held on the
+  pistol's dive) and some prone poses miss the fingers: mp3_fill makes them whole from the pistol's clip / the
+  rifle's aimforward pose (root and mover from the base).

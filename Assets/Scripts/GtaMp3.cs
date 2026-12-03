@@ -18,6 +18,8 @@ public static partial class GtaAnim
 
     public const string Mp3File = "maxpayne3_shootdodge.dat";
     public static readonly string[] Mp3Ways = { "fwd", "bkw", "left", "right", "bkwl", "bkwr" };
+    // each way's travel from where he aims (degrees, + right)
+    public static readonly float[] Mp3WayAngle = { 0f, 180f, -90f, 90f, -135f, 135f };
     static readonly string[] Mp3Guns = { "pstl", "rifle" };
 
     /// A prone pose: its clip, its up and down ones (or null), the set it's of (0 back, 1 belly, 2 left side, 3 right
@@ -39,6 +41,10 @@ public static partial class GtaAnim
         // each launch's last pose (where it lands him): the set, his head, his chest
         public int[] LandSet = new int[6];
         public float[] LandHead = new float[6];
+        // each launch's timing: where he leaves the ground (phase), where he's highest (the flight's pose: held while
+        // he's in the air), his travel after the take-off (x ahead, y left, m/s)
+        public float[] TakeOff = new float[6], Peak = new float[6];
+        public Vector2[] Travel = new Vector2[6];
     }
 
     public static readonly Mp3Gun[] Mp3 = { new Mp3Gun(), new Mp3Gun() };
@@ -176,6 +182,25 @@ public static partial class GtaAnim
                 if (gun.Launch[w] == null || !gun.Launch[w].Ok || !Pose(gun.Launch[w], 1f, scratch)) continue;
                 Mp3Shape(scratch, out float h, out float ch);
                 gun.LandHead[w] = h;
+                var lc = gun.Launch[w];
+                const int n = 38;
+                gun.TakeOff[w] = 0.2f;
+                for (int i = 1; i <= n; i++)
+                {
+                    var m = Motion(lc, i / (float)n);
+                    if (new Vector2(m.x, m.y).magnitude > 0.04f) { gun.TakeOff[w] = (i - 1) / (float)n; break; }
+                }
+                Vector3 m0 = Motion(lc, gun.TakeOff[w]), m1 = Motion(lc, 1f);
+                float tAir = Mathf.Max((1f - gun.TakeOff[w]) * lc.Dur, 0.1f);
+                gun.Travel[w] = new Vector2(m1.x - m0.x, m1.y - m0.y) / tAir;
+                if (gun.Travel[w].magnitude < 1f) gun.Travel[w] = new Vector2(Mathf.Cos(Mp3WayAngle[w] * Mathf.Deg2Rad), -Mathf.Sin(Mp3WayAngle[w] * Mathf.Deg2Rad)) * 4.5f;
+                float top = float.MinValue;
+                gun.Peak[w] = 0.72f;
+                for (int i = Mathf.CeilToInt(gun.TakeOff[w] * n); i <= n - 3; i++)
+                {
+                    if (!Pose(lc, i / (float)n, scratch)) continue;
+                    if (scratch[0].P.y > top) { top = scratch[0].P.y; gun.Peak[w] = i / (float)n; }
+                }
                 // the set whose poses lie most like it
                 float best = float.MaxValue;
                 foreach (var p in gun.Prone)
@@ -185,7 +210,7 @@ public static partial class GtaAnim
                 }
             }
             foreach (var p in gun.Prone) Debug.Log($"[Hero] MP3 prone {p.Name}: set {p.Set} head {p.Head:F0} chest {p.Chest:F2}");
-            for (int w = 0; w < 6; w++) Debug.Log($"[Hero] MP3 launch {Mp3Ways[w]} lands: set {gun.LandSet[w]} head {gun.LandHead[w]:F0}");
+            for (int w = 0; w < 6; w++) Debug.Log($"[Hero] MP3 launch {Mp3Ways[w]}: off {gun.TakeOff[w]:F2} peak {gun.Peak[w]:F2} travel {gun.Travel[w]} lands set {gun.LandSet[w]} head {gun.LandHead[w]:F0}");
         }
         Mp3Ready = true;
     }
