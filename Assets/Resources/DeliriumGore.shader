@@ -38,8 +38,8 @@ Shader "Delirium/Gore"
         half _Cutoff, _Toon, _ShadowLevel, _EmissionBase;
         float4 _GoreMin, _GoreInv;          // the volume's corner and 1 / its size (bind pose space, m)
         float4 _HoleA[40], _HoleB[40];      // each hole: its two ends (xyz) and its width there (w, radius)
-        float4 _HoleWA[40], _HoleWB[40];    // each hole's ends on his skin in the world now (w: how near counts as through it; 0: none)
-        float _HoleN, _Pale, _OrigCull;
+        float4 _HoleWA[40], _HoleWB[40];    // each hole's tube in the world now: its ends (w: how near its line counts as through it)
+        float _HoleN, _Pale, _OrigCull, _Inside;  // _Inside: his skin (a closed mesh: every back face of it is inside him)
 
         struct Input
         {
@@ -71,6 +71,29 @@ Shader "Delirium/Gore"
                         lerp(lerp(Hash(i + float3(0, 0, 1)), Hash(i + float3(1, 0, 1)), f.x), lerp(Hash(i + float3(0, 1, 1)), Hash(i + float3(1, 1, 1)), f.x), f.y), f.z);
         }
 
+        // how near two segments come
+        float SegSeg(float3 p1, float3 q1, float3 p2, float3 q2)
+        {
+            float3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
+            float a = max(dot(d1, d1), 1e-8), e = max(dot(d2, d2), 1e-8), f = dot(d2, r), c = dot(d1, r), b = dot(d1, d2);
+            float den = a * e - b * b;
+            float s = den > 1e-8 ? saturate((b * f - c * e) / den) : 0;
+            float t = (b * s + f) / e;
+            if (t < 0) { t = 0; s = saturate(-c / a); }
+            else if (t > 1) { t = 1; s = saturate((b - c) / a); }
+            return length(p1 + d1 * s - (p2 + d2 * t));
+        }
+
+        // meat: dark red, its fibres, wet
+        half3 Meat(float3 p)
+        {
+            float fib = Noise(float3(p.x * 40.0, p.y * 260.0, p.z * 40.0) + Noise(p * 25.0) * 3.0);
+            float blot = Noise(p * 90.0);
+            half3 m = lerp(half3(0.62, 0.1, 0.08), half3(0.3, 0.025, 0.02), saturate(blot * 0.8 + fib * 0.4));
+            m = lerp(m, half3(0.78, 0.42, 0.38), smoothstep(0.82, 0.95, Noise(p * 55.0)) * 0.6); // (pale fat, gristle)
+            return m;
+        }
+
         half4 LightingGore(SurfaceOutput s, half3 lightDir, half3 viewDir, half atten)
         {
             half ndl = dot(s.Normal, lightDir);
@@ -86,8 +109,8 @@ Shader "Delirium/Gore"
             clip(c.a - _Cutoff);
             float3 p = IN.refPos;
 
-            // the holes: cut, and a ring round each
-            float ring = 0;
+            // the holes: cut, and a ring round each; how near the nearest one's tube is (inside him: its channel)
+            float ring = 0, near = 1, rim = 0;
             int n = (int)_HoleN;
             [loop] for (int i = 0; i < 40; i++)
             {
@@ -100,6 +123,8 @@ Shader "Delirium/Gore"
                 float rr = r * (1.0 + saturate(r * 60.0 - 0.4) * 0.6 * (Noise(p * 260.0) - 0.5));
                 clip(d - rr);
                 ring = max(ring, 1.0 - saturate((d - rr) / (rr * 1.3 + 0.004)));
+                rim = max(rim, 1.0 - saturate((d - rr) / 0.0025));
+                near = min(near, saturate((d - rr) / 0.03));
             }
 
             float3 uvw = (p - _GoreMin.xyz) * _GoreInv.xyz;
@@ -111,8 +136,9 @@ Shader "Delirium/Gore"
             c.rgb = lerp(c.rgb, lerp(lum.xxx, c.rgb, 0.45) * 1.08 + half3(-0.02, 0.0, 0.03), _Pale);
             // bruises
             c.rgb = lerp(c.rgb, c.rgb * half3(0.5, 0.33, 0.45), saturate(g.g * 1.4) * 0.85);
-            // the hole's ring: torn skin, dark
+            // the hole's ring: torn skin, dark, and right at its edge the meat under it
             c.rgb = lerp(c.rgb, half3(0.2, 0.025, 0.02), ring * 0.92);
+            c.rgb = lerp(c.rgb, Meat(p) * 1.1, rim * 0.85);
             // blood: soaked in where it's thin, dark and wet where it's thick; its edge uneven
             float blood = max(g.r, ring * 0.9);
             float edge = 0.12 + grain * 0.22;
@@ -122,30 +148,30 @@ Shader "Delirium/Gore"
             o.Gloss = m * saturate(blood * 1.6) * 0.9;
             o.Specular = 0.5;
 
-            // a back face: inside him, seen through a hole (the line from the eye to it passes through one's mouth on
-            // his skin): dark wet flesh, lit by nothing; else as the material had it (not drawn, or its other side)
+            // a back face: inside him, seen through a hole (his skin's: all of them; another mesh's: where the line from
+            // the eye to it passes through a hole's tube); else as the material had it (not drawn, or its other side)
             bool inside = false;
             if (IN.face < 0)
             {
-                float3 cam = _WorldSpaceCameraPos, v = IN.worldPos - cam;
-                float vv = max(dot(v, v), 1e-8);
-                [loop] for (int j = 0; j < 40; j++)
+                inside = _Inside > 0.5;
+                if (!inside)
                 {
-                    if (j >= n) break;
-                    float3 e = _HoleWA[j].xyz;
-                    float te = saturate(dot(e - cam, v) / vv);
-                    if (length(cam + v * te - e) < _HoleWA[j].w) inside = true;
-                    e = _HoleWB[j].xyz;
-                    te = saturate(dot(e - cam, v) / vv);
-                    if (length(cam + v * te - e) < _HoleWB[j].w) inside = true;
+                    float3 cam = _WorldSpaceCameraPos;
+                    [loop] for (int j = 0; j < 40; j++)
+                    {
+                        if (j >= n) break;
+                        if (SegSeg(cam, IN.worldPos, _HoleWA[j].xyz, _HoleWB[j].xyz) < _HoleWA[j].w) { inside = true; break; }
+                    }
                 }
                 if (!inside && _OrigCull > 1.5) clip(-1);
             }
             if (inside)
             {
-                o.Albedo = 0;
+                // meat: deeper (darker) the nearer the bullet's channel, a glint of wet
+                half3 meat = Meat(p) * lerp(0.3, 1.0, near);
+                o.Albedo = meat * 0.25;
                 o.Gloss = 0;
-                o.Emission = half3(0.3, 0.03, 0.025) * (0.55 + 0.45 * Noise(p * 120.0));
+                o.Emission = meat * 0.55 + smoothstep(0.75, 0.95, Noise(p * 140.0)) * half3(0.25, 0.08, 0.07);
             }
             else
             {

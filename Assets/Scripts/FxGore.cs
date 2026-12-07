@@ -21,6 +21,7 @@ public partial class Game
     {
         public Man M;
         public Mannequin Body;
+        public Renderer Skin;       // his skin's mesh (closed: its back faces are inside him)
         public bool Failed;
         public Dictionary<Transform, Matrix4x4> BoneToRef = new Dictionary<Transform, Matrix4x4>(); // a bone's own space -> the bind pose's
         public Vector3 Min;
@@ -92,6 +93,7 @@ public partial class Game
             if (main == null || s.sharedMesh.vertexCount > main.sharedMesh.vertexCount) { main = s; mainHips = h; }
         }
         if (main == null) { g.Failed = true; Debug.LogWarning("[Gore] " + body.name + ": no readable skinned mesh bound to his hips"); return; }
+        g.Skin = main;
         var bpMain = main.sharedMesh.bindposes;
         // metres, whatever his hips are scaled by (a model in centimetres)
         var S = Matrix4x4.Scale(hips.lossyScale);
@@ -243,10 +245,12 @@ public partial class Game
         }
         // the tube a little longer than the part's capsule both ways (his skin may lie outside it)
         int hole = GoreHole(g, a - d * 0.08f, b + d * (through ? 0.08f : 0f), rin, rout);
+        // and the same tube in the world as it moves with him (what's seen down it is inside him)
+        float depth = through ? Vector3.Distance(at, exit) + 0.08f : Mathf.Min(Vector3.Distance(at, exit) * 0.7f, 0.12f);
         g.HoleBone[hole] = bone;
-        g.HoleIn[hole] = bone.InverseTransformPoint(at);
-        g.HoleOut[hole] = bone.InverseTransformPoint(exit);
-        g.HoleR[hole] = new Vector2(rin, through ? rout : 0f);
+        g.HoleIn[hole] = bone.InverseTransformPoint(at - dir * 0.08f);
+        g.HoleOut[hole] = bone.InverseTransformPoint(at + dir * depth);
+        g.HoleR[hole] = new Vector2(Mathf.Max(rin, rout) * 1.3f + 0.004f, 0f);
         // blood: round the hole going in, more round the way out, a spray round that
         GorePaint(g, a - d * 0.03f, a + d * 0.04f, 0.022f + rin, 0.9f, 0, false);
         if (through)
@@ -501,8 +505,8 @@ public partial class Game
                     var b = g.HoleBone[i];
                     if (b == null) { g.HoleWA[i] = g.HoleWB[i] = Vector4.zero; continue; }
                     Vector3 pin = b.TransformPoint(g.HoleIn[i]), pout = b.TransformPoint(g.HoleOut[i]);
-                    g.HoleWA[i] = new Vector4(pin.x, pin.y, pin.z, g.HoleR[i].x * 1.6f + 0.004f);
-                    g.HoleWB[i] = new Vector4(pout.x, pout.y, pout.z, g.HoleR[i].y > 0f ? g.HoleR[i].y * 1.6f + 0.004f : 0f);
+                    g.HoleWA[i] = new Vector4(pin.x, pin.y, pin.z, g.HoleR[i].x);
+                    g.HoleWB[i] = new Vector4(pout.x, pout.y, pout.z, 0f);
                 }
                 g.Mpb.SetVectorArray("_HoleWA", g.HoleWA);
                 g.Mpb.SetVectorArray("_HoleWB", g.HoleWB);
@@ -518,7 +522,12 @@ public partial class Game
                 g.Mpb.SetVectorArray("_HoleB", g.HoleB);
                 g.Mpb.SetFloat("_HoleN", g.Holes);
                 g.Mpb.SetFloat("_Pale", Mathf.Clamp01(g.Lost) * 0.75f);
-                foreach (var r in g.Rends) if (r != null) r.SetPropertyBlock(g.Mpb);
+                foreach (var r in g.Rends)
+                {
+                    if (r == null) continue;
+                    g.Mpb.SetFloat("_Inside", r == g.Skin ? 1f : 0f);
+                    r.SetPropertyBlock(g.Mpb);
+                }
             }
         }
         if (gone != null) foreach (var m in gone) GoreForget(m);

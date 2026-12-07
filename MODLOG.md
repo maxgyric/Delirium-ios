@@ -1139,3 +1139,9 @@ files (default.xex, the three exported files, the archives) are picked by the la
   an exit, seeping round a bleeding wound, and runners (FxWounds' bleeds): a drop on a part's capsule going the
   way down along it, onto the next part, painting a short tube through the capsule's surface (whatever skin or cloth
   lies there takes it), dripping off the underside. Bruises from blows (green). Pale with the blood lost.
+- First try on the phone: the holes see-through (the sky through the mannequin): the back faces were drawn as
+  flesh only when the eye's line passed a hole's mouth (the kParts capsule's surface point: not where his skin is,
+  so seen from aside it missed) and clipped otherwise (his material culled its back faces). Now: his skin's mesh
+  (the main one: closed) draws every back face as meat (only seen through a hole anyway); other meshes (clothes,
+  open) where the eye's line comes within the hole's width of its whole tube in the world (segment to segment). The
+  meat: fibres, blots, a little fat, a wet glint, darker near the bullet's channel; a thin meat rim round each hole.
