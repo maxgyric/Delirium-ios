@@ -1113,3 +1113,29 @@ files (default.xex, the three exported files, the archives) are picked by the la
   off the floor, as a ledge's: from 4.5 m the landing is Delirium's (a leap set that high lands hard), also after
   sliding off an edge landed / lying / getting up (it wasn't: no ragdoll on the "second" landing). Only when he
   touches the ground: never the high fall in the air (the user).
+
+## Dummy Lab's blood and bullet damage (the user's copy: D:\GAMES\dummylab, PhysicsLab, UE 5)
+- What's there: PhysicsLab-Win64-Shipping.exe with its .pdb shipped beside it (297 MB: every C++ name and struct
+  layout). llvm-pdbutil dump --publics / --types (field lists filtered by class name), angr's decompiler on single
+  functions (CFGFast over the function's range, callees named from the publics; ~90 s each), capstone for the rest.
+  Content in IoStore (.utoc/.ucas 2 GB, not read: the logic is all C++).
+- How it does it (classes): ULabFlesh (a voxel volume of each body in its bind pose: Min, Voxel, Dims, slices packed
+  in a 2D texture Columns x Rows, 4 bytes a voxel; bullets carve capsules out of it, CarveCapsule; the cavity walls a
+  generated skinned mesh, FleshInner), ULabDismemberment (AddHole/AddDent/BruiseSkin/Sever/Explode; holes' caps
+  built by ULabGoreCap), ALabBlood (FBodyGrid: blood on the body in a bind-pose voxel grid, 1.5 cm voxels, RGBA8:
+  PaintBody adds (1-d^2)^2 * amount, stretched downward; runners (FDrop: radius 0.35-0.6 cm, stick time from its
+  volume) run down the skin and drip; wound jets (FStream), mist, gibs, floor pools by a wave sim on render targets,
+  wall/surface paint), ULabMedicalComponent (a full physiology: wounds with bleed rate and clot half-life, arterial
+  rates per region, organs). The body material samples it all by the pre-skinned (bind pose) position; params
+  CutP/CutN/CutE/CutR, CutO0-7/CutW0-7, SkinPale/SkinBlue, BodyBlood, Flesh*, Holes.
+- Made here from scratch the same way (FxGore.cs, Resources/DeliriumGore.shader): each mesh of a man gets its
+  vertices' bind pose places (metres, his hips' bind space: bindposes[hips] * bindposes[k]^-1 ties every bone; a
+  rigid mesh on a bone through that bone) as UV3; his materials become Delirium/Gore copies (texture, colour,
+  cut-outs, toon light, the material's own culling). A bullet: a tube in bind pose space from in to out (or
+  stopped inside: a small gun in the trunk, a pellet), clipped in the shader, the exit wider for a big gun (torn),
+  a dark ring; back faces seen through a hole's mouth (its in/out on the skin in the world each frame, the eye's
+  line through it) dark flesh, other back faces as the material had them. Blood: an RG8 Texture3D over the bind
+  pose (1.8 cm, at most 112 a side, uploaded whole at most 5 times a second), painted round the hole, sprayed round
+  an exit, seeping round a bleeding wound, and runners (FxWounds' bleeds): a drop on a part's capsule going the
+  way down along it, onto the next part, painting a short tube through the capsule's surface (whatever skin or cloth
+  lies there takes it), dripping off the underside. Bruises from blows (green). Pale with the blood lost.

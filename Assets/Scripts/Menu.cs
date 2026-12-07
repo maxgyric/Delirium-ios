@@ -85,6 +85,7 @@ public partial class Game
         if (held == m) Drop();
         if (nm.State(m.Body.transform).Ragdolled) nm.GetUp(m.Body.transform, 0.001f);
         m.Body.Stand(at, yaw);
+        GoreClear(m); // (whole again: FxGore.cs)
         m.Health = 200f;
         m.Down = m.FireLeft = 0f;
         m.Killed = m.Rising = m.Broken = m.Cut = m.Limp = m.VelSet = false;

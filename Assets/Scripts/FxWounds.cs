@@ -134,6 +134,8 @@ public partial class Game
                 FxRunsFrom(hit.point, hit.normal, size, hit.collider);
             }
         }
+        // his body: the bullet's hole through him, the blood round it (FxGore.cs)
+        GoreShot(m, bone, at, exit, d, gun, GorePartRadius(m, bone), false);
         // the wound, on that part
         // one artery open on a man at a time (another shot there just bleeds)
         bool art = UnityEngine.Random.value < artery && !HasArtery(m);
@@ -193,6 +195,7 @@ public partial class Game
                 {
                     // between beats: it runs
                     w.NextDrop = now + 0.12f;
+                    if (UnityEngine.Random.value < 0.15f) GoreBleed(w.M, w.Bone, p, n, 1f, now - w.Start);
                     Emit(fx.Drops, P(p + n * 0.01f, v + n * 0.25f + Rnd(0.1f), 0.022f, 1.2f, kBlood));
                 }
             }
@@ -200,6 +203,7 @@ public partial class Game
             {
                 // it bleeds: drops, fewer as it goes
                 w.NextDrop = now + Mathf.Lerp(0.6f, 0.14f, left * w.Strength) * UnityEngine.Random.Range(0.7f, 1.3f);
+                GoreBleed(w.M, w.Bone, p, n, w.Strength * left, now - w.Start); // (on him: a stain, drops running down him)
                 Emit(fx.Drops, P(p + n * 0.01f, v + n * 0.2f + Rnd(0.15f), UnityEngine.Random.Range(0.018f, 0.032f), 1.3f, kBlood));
             }
         }

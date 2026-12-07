@@ -343,6 +343,7 @@ public partial class Game
         Attacked(m);
         Play(Sfx.Punch, at, big ? 1f : 0.8f);
         if (Random.value < (big ? 0.8f : 0.35f)) FxBlood(at, fwd, big ? 0.6f : 0.3f);
+        GoreBlow(m, at, fwd, big ? 1f : 0.5f); // (a bruise: FxGore.cs)
         if (!Immortal(m))
         {
             m.Health = Mathf.Max(0f, m.Health - (mel.Kill ? 1000f : mel.Dmg * 2f));

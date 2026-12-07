@@ -414,6 +414,7 @@ public partial class Game
         var head = b.M.Body.Bone("Head");
         nm.MeleeHit(t.Body.transform, at, dir * force, head != null ? head.position : b.Pos + Vector3.up * 1.6f);
         if (Random.value < (big ? 0.7f : 0.3f)) FxBlood(at, fwd, big ? 0.5f : 0.3f);
+        GoreBlow(t, at, fwd, big ? 1f : 0.5f); // (a bruise: FxGore.cs)
         t.HurtAt = Time.time;
         if (!Immortal(t))
         {
