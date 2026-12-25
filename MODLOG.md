@@ -1155,3 +1155,17 @@ files (default.xex, the three exported files, the archives) are picked by the la
   0.2 s) throws the men and plays the boom. Settings > Blast: Flash (the old sphere at once) / Toon fire / green /
   magenta, saved (delirium.blastLook). No light on Quest.
 - Not yet run in Unity here; quality levels with MSAA 0 give its edges a little jag (AlphaToMask).
+
+## Burning men, cartoon (2026-12-25)
+- FxBurn.cs + Resources/DeliriumBurn.shader (stylized-vfx-master style). Whenever a man's FireLeft > 0 (the Fire tool,
+  or a blast's fireball) he burns visibly: 11 flames on his parts (the back's the biggest; three soft tongues each,
+  five flat tones cream/butter/tangerine/coral/rosy rim, swaying ~0.35 Hz, breathing taller-thinner/shorter-rounder),
+  leaning away from his motion (they stream behind him in flight), catching from his middle out with a soft
+  overshoot; drops of flame break off the tips and rise cooling and eaten away; small slender embers; smoke puffs of
+  round balls (lilac shadows, a warm underside near the fire, eaten open at the end); a soft halo and a glow on the
+  floor (raycast under his hips, his own colliders skipped). Out: each flame shrinks away (ease in) and leaves a puff.
+  In water: out at once in white steam (Mind). One mesh of quads for all, CPU-sorted far to near, one draw.
+- Blast: those with a part (hips, chest, head, hands, legs, feet) inside the fireball at the boom catch fire (the toon
+  cloud: 2.6 x scale out from its middle, 4.2 x scale high; the plain flash: radius x 0.35); others only thrown.
+  Settings > Blast: "Its fireball sets them alight" (delirium.blastFire, on).
+- Checked by eye only through a CPU port of the shader's shapes (numpy); not yet run in Unity.

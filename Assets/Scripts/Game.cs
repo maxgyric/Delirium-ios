@@ -666,6 +666,13 @@ public partial class Game : MonoBehaviour
             return;
         }
         Impacts(m, st, dt);
+        if (m.FireLeft > 0f && st.InWater)
+        {
+            // water puts him out (in steam: FxBurn.cs)
+            m.FireLeft = 0f;
+            nm.OnFire(owner, false, m.Health);
+            BurnDouse(m);
+        }
         if (m.FireLeft > 0f)
         {
             m.FireLeft -= dt;
@@ -908,6 +915,7 @@ public partial class Game : MonoBehaviour
             }
         }
         BotsPose(); // (the hostile men on their clips)
+        BurnUpdate(); // (the burning men's flames: FxBurn.cs)
         if (heroOn)
         {
             BikePose();
@@ -1119,31 +1127,38 @@ public partial class Game : MonoBehaviour
     }
 
     // A blast at `at`: the cartoon explosion (ToonVFX: its little ball winds up for 0.2 s, then the boom), and on its
-    // boom the men round it thrown (Delirium) and the sound. Settings > Blast look: Fire, Green, Magenta, or the old
-    // plain flash at once.
+    // boom the men round it thrown (Delirium) and the sound. Those in its fireball (touching it, not just thrown by
+    // it from further off) catch fire (FxBurn.cs). Settings > Blast look: Fire, Green, Magenta, or the old plain
+    // flash at once.
     void Blast(Vector3 at)
     {
-        float radius = blastRadius, speed = blastSpeed;
+        float radius = blastRadius, speed = blastSpeed, scale = Mathf.Clamp(radius / 8f, 0.3f, 1.5f);
+        bool toon = blastLook != 0;
+        // on the ground under it
+        Vector3 ground = at;
+        if (toon && Physics.Raycast(at + Vector3.up * 0.5f, Vector3.down, out RaycastHit hit, 6f, ~0, QueryTriggerInteraction.Ignore)) ground = hit.point;
+        // the fireball: the toon cloud is about 2.6 m out from its middle and 4.2 m high at scale 1; the flash a ball
+        Vector3 ball = toon ? ground : at - Vector3.up * (radius * 0.35f);
+        float ballR = toon ? 2.6f * scale : radius * 0.35f, ballTop = toon ? 4.2f * scale : radius * 0.7f;
         UnityEngine.Events.UnityAction Boom = () =>
         {
             foreach (var m in men)
             {
                 if (m.Rising || m.Body == null) continue;
+                bool burns = blastFire && !m.Killed && InFireball(m, ball, ballR, ballTop);
                 if (Vector3.Distance(m.Body.Hips.position, at) < radius) nm.Explode(m.Body.transform, at, radius, speed);
+                if (burns) Ignite(m);
             }
             Play(Sfx.Boom, at, 1f);
         };
-        if (blastLook == 0)
+        if (!toon)
         {
             Boom();
             Flash(at, radius);
             return;
         }
-        // on the ground under it
-        Vector3 ground = at;
-        if (Physics.Raycast(at + Vector3.up * 0.5f, Vector3.down, out RaycastHit hit, 6f, ~0, QueryTriggerInteraction.Ignore)) ground = hit.point;
         var look = blastLook == 2 ? ToonVfx.ToonRamp.Look.Green : blastLook == 3 ? ToonVfx.ToonRamp.Look.Magenta : ToonVfx.ToonRamp.Look.Fire;
-        var b = ToonVfx.ToonBlast.Spawn(ground, Mathf.Clamp(radius / 8f, 0.3f, 1.5f), look);
+        var b = ToonVfx.ToonBlast.Spawn(ground, scale, look);
         b.castLight = !OnQuest;
         b.onHit.AddListener(Boom);
     }

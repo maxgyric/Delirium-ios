@@ -20,7 +20,7 @@ public partial class Game
     float speed = 1f, strength = 1f, diveGap = 2f, pokeForce = 110f, blastRadius = 6f, blastSpeed = 15f;
     // the blast's look: 0 the old flash, 1 cartoon fire, 2 green, 3 magenta (Game.Blast)
     static readonly string[] kBlastLooks = { "Flash", "Toon fire", "Toon green", "Toon magenta" };
-    const string kPrefBlastLook = "delirium.blastLook";
+    const string kPrefBlastLook = "delirium.blastLook", kPrefBlastFire = "delirium.blastFire";
     int blastLook = 1;
     int extra;                     // the extra reactions' bits (DeliriumRagdolls.Reactions)
     string bodyName = "Fitted";
@@ -531,6 +531,8 @@ public partial class Game
         Head("Blast");
         int bl = Grid(kBlastLooks, 4, blastLook);
         if (bl >= 0 && bl != blastLook) { blastLook = bl; PlayerPrefs.SetInt(kPrefBlastLook, bl); }
+        bool bf = Tick(blastFire, "Its fireball sets them alight");
+        if (bf != blastFire) { blastFire = bf; PlayerPrefs.SetInt(kPrefBlastFire, bf ? 1 : 0); }
         blastRadius = Slide("Radius", blastRadius, 2f, 12f, " m");
         blastSpeed = Slide("Throw", blastSpeed, 4f, 40f, " m/s");
 
