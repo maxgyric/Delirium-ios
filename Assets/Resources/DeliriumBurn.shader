@@ -34,6 +34,7 @@ Shader "Hidden/Delirium/Burn"
                 {
                     float3 v = normalize(_WorldSpaceCameraPos - P), up = UNITY_MATRIX_V[1].xyz;
                     up = normalize(up - v * dot(up, v));
+                    P -= v * (i.b.x * .35); // behind him, so it doesn't wash over his far limbs
                     W = P + (normalize(cross(v, up)) * i.a.x + up * i.a.y) * i.b.x;
                 }
                 o.pos = UnityWorldToClipPos(W);

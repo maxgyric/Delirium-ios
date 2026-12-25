@@ -5,11 +5,10 @@
 // rise cooling and eaten away; little diamond embers; round smoke puffs with a warm underside; a warm glow round him
 // and on the floor under him. It catches whenever a man's FireLeft is above 0 (the Fire tool, a blast's fireball:
 // Game.Blast), spreading from his middle out with a soft overshoot; when it ends each flame shrinks away gently and
-// leaves a little puff; in water it goes out at once in white steam. All instanced: a few draws for every burning man.
+// leaves a little puff; in water it goes out at once in white steam. Many shapes to a mesh: a few draws for every burning man.
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 public partial class Game
 {
@@ -52,19 +51,20 @@ public partial class Game
     }
     struct BurnBit { public int Kind; public Vector3 P0, V; public float Born, Life, Size, Seed, Buoy, Heat; }
 
-    // one instanced mesh's instances this frame
-    const int kBurnChunk = 250;
+    // one shape's copies this frame: 32 of them in one mesh, their numbers in the shader's arrays. (Not GPU instancing:
+    // Unity strips those variants from a build when only materials made in code want them; the first try drew nothing.)
+    const int kBurnCopies = 32;
     class BurnSet
     {
         public Mesh Mesh;
         public Material Mat;
-        public readonly MaterialPropertyBlock P = new MaterialPropertyBlock();
-        public readonly List<Matrix4x4> M = new List<Matrix4x4>();
-        public readonly List<Vector4> A = new List<Vector4>(), B = new List<Vector4>(), C = new List<Vector4>();
-        public readonly Matrix4x4[] m = new Matrix4x4[kBurnChunk];
-        public readonly Vector4[] a = new Vector4[kBurnChunk], b = new Vector4[kBurnChunk], c = new Vector4[kBurnChunk];
-        public void Clear() { M.Clear(); A.Clear(); B.Clear(); C.Clear(); }
-        public void Add(Matrix4x4 mm, Vector4 aa, Vector4 bb, Vector4 cc) { M.Add(mm); A.Add(aa); B.Add(bb); C.Add(cc); }
+        public readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
+        public readonly List<Vector4> P = new List<Vector4>(), A = new List<Vector4>(), B = new List<Vector4>(), C = new List<Vector4>();
+        public readonly Vector4[] p = new Vector4[kBurnCopies], a = new Vector4[kBurnCopies], b = new Vector4[kBurnCopies], c = new Vector4[kBurnCopies];
+        public void Clear() { P.Clear(); A.Clear(); B.Clear(); C.Clear(); }
+        public void Add(Vector3 at, float w, Vector4 aa, Vector4 bb, Vector4 cc) { P.Add(new Vector4(at.x, at.y, at.z, w)); A.Add(aa); B.Add(bb); C.Add(cc); }
+        // a solid thing: where, turned, how wide and how long
+        public void Add(Vector3 at, Quaternion q, float wide, float tall, Vector4 cc) { Add(at, tall, new Vector4(q.x, q.y, q.z, q.w), new Vector4(wide, 0f, 0f, 0f), cc); }
     }
 
     readonly List<Burner> burners = new List<Burner>();
@@ -74,7 +74,8 @@ public partial class Game
     readonly List<Vector4> burnU0 = new List<Vector4>(), burnU1 = new List<Vector4>();
     readonly List<int> burnI = new List<int>();
     readonly RaycastHit[] burnHits = new RaycastHit[12];
-    static readonly int kIdA = Shader.PropertyToID("_A"), kIdB = Shader.PropertyToID("_B"), kIdC = Shader.PropertyToID("_C");
+    static readonly int kIdA = Shader.PropertyToID("_A"), kIdB = Shader.PropertyToID("_B"), kIdC = Shader.PropertyToID("_C"),
+        kIdP = Shader.PropertyToID("_P"), kIdN = Shader.PropertyToID("_N");
     Mesh burnGlowMesh;
     Material burnGlowMat;
     bool burnMade, burnNoShader;
@@ -285,7 +286,7 @@ public partial class Game
             if (g <= .001f) continue;
 
             Vector3 tipOff = (s.Tip - p) * g, bend = toBend * (s.H * .45f * g);
-            burnFlames.Add(Matrix4x4.Translate(p), new Vector4(tipOff.x, tipOff.y, tipOff.z, s.R * g), new Vector4(bend.x, bend.y, bend.z, s.Seed),
+            burnFlames.Add(p, 0f, new Vector4(tipOff.x, tipOff.y, tipOff.z, s.R * g), new Vector4(bend.x, bend.y, bend.z, s.Seed),
                 new Vector4(1f, er, stretch, 0f));
             total += g;
             if (top == null || s.Tip.y > top.Tip.y) top = s;
@@ -379,7 +380,7 @@ public partial class Game
                     r /= Mathf.Sqrt(1f + stretch);
                     Vector3 dir = (Vector3.up * 1.4f - vel * .35f).normalized;
                     Vector3 tip = dir * len, bend = dir * (len * .45f);
-                    burnDrops.Add(Matrix4x4.Translate(pos), new Vector4(tip.x, tip.y, tip.z, r), new Vector4(bend.x, bend.y, bend.z, p.Seed),
+                    burnDrops.Add(pos, 0f, new Vector4(tip.x, tip.y, tip.z, r), new Vector4(bend.x, bend.y, bend.z, p.Seed),
                         new Vector4(1f - .6f * u, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.3f, 1f, u)), stretch, 0f));
                     break;
                 }
@@ -389,7 +390,7 @@ public partial class Game
                     float s = p.Size * (.35f + .65f * grow) * (1f + .9f * u);
                     pos = p.P0 + p.V * (a * (1f - .3f * u));
                     var rot = Quaternion.Euler(p.Seed * 360f, p.Seed * 1270f + a * 20f, p.Seed * 830f);
-                    burnPuffs.Add(Matrix4x4.TRS(pos, rot, Vector3.one * s), Vector4.zero, Vector4.zero,
+                    burnPuffs.Add(pos, rot, s, s,
                         new Vector4(Mathf.Max(0f, p.Heat - a * 1.1f), Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.45f, 1f, u)), p.Seed, 0f));
                     break;
                 }
@@ -398,7 +399,7 @@ public partial class Game
                     float s = p.Size * (.8f + .2f * Mathf.Sin(a * 14f + p.Seed * 9f)) * (u > .75f ? 1f - (u - .75f) * 4f : 1f);
                     pos += new Vector3(Mathf.Sin(a * 6f + p.Seed * 7f), 0f, Mathf.Cos(a * 5f + p.Seed * 3f)) * (.05f * p.Size / .017f);
                     var rot = Quaternion.FromToRotation(Vector3.up, vel.sqrMagnitude > 1e-4f ? vel.normalized : Vector3.up);
-                    burnEmbers.Add(Matrix4x4.TRS(pos, rot, new Vector3(s, s * 2.4f, s)), Vector4.zero, Vector4.zero, new Vector4(1f - .7f * u, 0f, p.Seed, 0f));
+                    burnEmbers.Add(pos, rot, s, s * 2.4f, new Vector4(1f - .7f * u, 0f, p.Seed, 0f));
                     break;
                 }
             }
@@ -413,10 +414,10 @@ public partial class Game
         var fire = Shader.Find("Hidden/Delirium/Burn3D");
         var glow = Shader.Find("Hidden/Delirium/Burn");
         if (fire == null || glow == null) { burnNoShader = true; Debug.LogWarning("[Sandbox] fire: no Hidden/Delirium/Burn3D or Burn shader"); return false; }
-        burnFlames = new BurnSet { Mesh = BurnFlameMesh(true), Mat = BurnMat(fire, 0f) };
-        burnDrops = new BurnSet { Mesh = BurnFlameMesh(false), Mat = burnFlames.Mat };
-        burnPuffs = new BurnSet { Mesh = BurnPuffMesh(), Mat = BurnMat(fire, 1f) };
-        burnEmbers = new BurnSet { Mesh = BurnEmberMesh(), Mat = BurnMat(fire, 2f) };
+        burnFlames = new BurnSet { Mesh = BurnCopies(BurnFlameMesh(true)), Mat = BurnMat(fire, 0f) };
+        burnDrops = new BurnSet { Mesh = BurnCopies(BurnFlameMesh(false)), Mat = burnFlames.Mat };
+        burnPuffs = new BurnSet { Mesh = BurnCopies(BurnPuffMesh()), Mat = BurnMat(fire, 1f) };
+        burnEmbers = new BurnSet { Mesh = BurnCopies(BurnEmberMesh()), Mat = BurnMat(fire, 2f) };
         burnGlowMat = new Material(glow) { hideFlags = HideFlags.DontSave };
         burnGlowMesh = new Mesh { name = "Burning glow", hideFlags = HideFlags.DontSave };
         burnGlowMesh.MarkDynamic();
@@ -425,39 +426,61 @@ public partial class Game
 
     static Material BurnMat(Shader sh, float mode)
     {
-        var m = new Material(sh) { hideFlags = HideFlags.DontSave, enableInstancing = true };
+        var m = new Material(sh) { hideFlags = HideFlags.DontSave };
         m.SetFloat("_Mode", mode);
         return m;
     }
 
     void BurnDraw(BurnSet s)
     {
-        bool inst = SystemInfo.supportsInstancing;
-        for (int o = 0; o < s.M.Count; o += kBurnChunk)
+        for (int o = 0; o < s.P.Count; o += kBurnCopies)
         {
-            int n = Mathf.Min(kBurnChunk, s.M.Count - o);
-            s.M.CopyTo(o, s.m, 0, n);
+            int n = Mathf.Min(kBurnCopies, s.P.Count - o);
+            s.P.CopyTo(o, s.p, 0, n);
             s.A.CopyTo(o, s.a, 0, n);
             s.B.CopyTo(o, s.b, 0, n);
             s.C.CopyTo(o, s.c, 0, n);
-            if (inst)
-            {
-                s.P.SetVectorArray(kIdA, s.a);
-                s.P.SetVectorArray(kIdB, s.b);
-                s.P.SetVectorArray(kIdC, s.c);
-                Graphics.DrawMeshInstanced(s.Mesh, 0, s.Mat, s.m, n, s.P, ShadowCastingMode.Off, false);
-            }
-            else
-            {
-                for (int i = 0; i < n; i++)
-                {
-                    s.P.SetVector(kIdA, s.a[i]);
-                    s.P.SetVector(kIdB, s.b[i]);
-                    s.P.SetVector(kIdC, s.c[i]);
-                    Graphics.DrawMesh(s.Mesh, s.m[i], s.Mat, 0, null, 0, s.P, false, false);
-                }
-            }
+            s.Block.SetFloat(kIdN, n);
+            s.Block.SetVectorArray(kIdP, s.p);
+            s.Block.SetVectorArray(kIdA, s.a);
+            s.Block.SetVectorArray(kIdB, s.b);
+            s.Block.SetVectorArray(kIdC, s.c);
+            Graphics.DrawMesh(s.Mesh, Matrix4x4.identity, s.Mat, 0, null, 0, s.Block, false, false);
         }
+    }
+
+    // 32 of a mesh in one, each vertex told which it's of (uv3.x)
+    static Mesh BurnCopies(Mesh one)
+    {
+        var pos = new List<Vector3>(); var nrm = new List<Vector3>(); var uv = new List<Vector4>();
+        one.GetVertices(pos); one.GetNormals(nrm);
+        int n = pos.Count;
+        int[] tri = one.GetTriangles(0);
+        var allP = new List<Vector3>(n * kBurnCopies); var allN = new List<Vector3>(n * kBurnCopies);
+        var which = new List<Vector4>(n * kBurnCopies); var allT = new List<int>(tri.Length * kBurnCopies);
+        for (int k = 0; k < kBurnCopies; k++)
+        {
+            allP.AddRange(pos);
+            allN.AddRange(nrm);
+            for (int i = 0; i < n; i++) which.Add(new Vector4(k, 0f, 0f, 0f));
+            foreach (int t in tri) allT.Add(t + k * n);
+        }
+        var m = new Mesh { name = one.name, hideFlags = HideFlags.DontSave };
+        m.SetVertices(allP);
+        m.SetNormals(allN);
+        for (int c = 0; c < 3; c++)
+        {
+            one.GetUVs(c, uv);
+            var all = new List<Vector4>(n * kBurnCopies);
+            for (int k = 0; k < kBurnCopies; k++)
+                for (int i = 0; i < n; i++) all.Add(i < uv.Count ? uv[i] : Vector4.zero);
+            m.SetUVs(c, all);
+        }
+        m.SetUVs(3, which);
+        m.SetTriangles(allT, 0, false);
+        m.bounds = new Bounds(Vector3.zero, Vector3.one * 20000f); // the shader places them anywhere
+        UnityEngine.Object.Destroy(one);
+        return m;
     }
 
     // a soft glow quad: kind 0 round him facing the eye, 1 on the floor

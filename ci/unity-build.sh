@@ -19,5 +19,8 @@ unity-editor -batchmode -nographics -quit -projectPath /project -buildTarget iOS
   -executeMethod BuildIOS.Build -customBuildPath /project/build/iOS/DeliriumSandbox -logFile /project/unity-build.log
 code=$?
 grep -E "error CS|BuildIOS:|Exception|Build (Finished|completed)" /project/unity-build.log | tail -60
+# a shader that doesn't compile leaves the build green and its things pink or missing: say so here
+grep -A2 "Shader error in" /project/unity-build.log | sort -u | head -40 | sed 's/^\(Shader error in.*\)/::error::\1/'
+echo "shader errors: $(grep -c "Shader error in" /project/unity-build.log)"
 [ -d /project/build/iOS/DeliriumSandbox/Unity-iPhone.xcodeproj ] || { echo "::error::no Xcode project (exit $code)"; exit 1; }
 exit $code

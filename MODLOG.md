@@ -1182,3 +1182,11 @@ files (default.xex, the three exported files, the archives) are picked by the la
   else the mesh is mirrored, its faces look inward, and the whole flame shades as its inside (all red).
 - Checked by eye in a three.js port of the same shader and spring (Chrome, SwiftShader): standing from two sides, a
   7 m/s run, 0.12 and 0.4 s after a sharp stop, lying. Not yet run in Unity.
+- First try of the 3D fire on the phone: only the glow, no flames. DrawMeshInstanced needs the shader's instancing
+  variant, and GraphicsSettings' m_InstancingStripping 0 ("strip unused") drops it from a build when no material ASSET
+  has instancing on (ours are made in code). (The build log couldn't be read from here; a compile error was ruled out
+  by compiling the shader with glslang.) Now no instancing: 32 copies of each shape in one mesh, their numbers in
+  float4[32] arrays (one MaterialPropertyBlock a draw), positions in world space, huge bounds. VFACE gone too (inside = N
+  away from the eye). The glow sits behind him, not across his limbs.
+- Check: the .shader's own HLSL (a small UnityCG shim) -> glslang -> spirv-cross -> WebGL2, drawn with the C#'s meshes
+  and arrays. The CI log now prints shader compile errors ("shader errors: N").

@@ -19,6 +19,9 @@ unity-editor -batchmode -nographics -quit -projectPath /project -buildTarget And
   -executeMethod BuildAndroid.Build -customBuildPath /project/build/Android -logFile /project/unity-build.log
 code=$?
 grep -E "error CS|Exception|CommandInvokationFailure" /project/unity-build.log | tail -40
+# a shader that doesn't compile leaves the build green and its things pink or missing: say so here
+grep -A2 "Shader error in" /project/unity-build.log | sort -u | head -40 | sed 's/^\(Shader error in.*\)/::error::\1/'
+echo "shader errors: $(grep -c "Shader error in" /project/unity-build.log)"
 echo "---- BuildAndroid"; grep -E "^BuildAndroid: " /project/unity-build.log
 # the manifest the headset reads: VR intent category, OpenXR runtime
 m=$(find /project/Library/Bee/Android -name AndroidManifest.xml -path "*launcher*" 2>/dev/null | head -1)
