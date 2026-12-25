@@ -1169,3 +1169,16 @@ files (default.xex, the three exported files, the archives) are picked by the la
   cloud: 2.6 x scale out from its middle, 4.2 x scale high; the plain flash: radius x 0.35); others only thrown.
   Settings > Blast: "Its fireball sets them alight" (delirium.blastFire, on).
 - Checked by eye only through a CPU port of the shader's shapes (numpy); not yet run in Unity.
+- 3D rework (same day): the flames are now 3D (Resources/DeliriumBurn3D.shader, instanced): each a lathe of a middle
+  tongue and three shorter round it leaning out, bent along a curve root -> bend -> tip in the vertex shader; coloured
+  by N.V (middle hot, rim red, the same from every side) and height; inside (through a hole) coral. 28 flames per man
+  on his surface (round each limb in the bone's frame, round/on his head), those on his underside dwindling (lying,
+  tumbling). Motion: each flame's tip is a point on a spring (k 70, d 8.5 against his own velocity) toward where the
+  air leans it (up, back from his motion, the tip more than the root): it trails behind him, stretches long and thin
+  when fast (volume kept), ripples harder, and when he stops swings past upright and settles. Drops (one tongue, tip
+  trailing their flight), puffs (four balls, toon-lit from up left of the eye), embers (octahedra) all 3D; only the
+  glow (Resources/DeliriumBurn.shader) is a soft quad.
+- Gotcha: the curve's cross-section basis must turn like the lathe's (x, y, z) -> (bx, tg, bz) with bx = tg x bz,
+  else the mesh is mirrored, its faces look inward, and the whole flame shades as its inside (all red).
+- Checked by eye in a three.js port of the same shader and spring (Chrome, SwiftShader): standing from two sides, a
+  7 m/s run, 0.12 and 0.4 s after a sharp stop, lying. Not yet run in Unity.
