@@ -1118,16 +1118,34 @@ public partial class Game : MonoBehaviour
         }
     }
 
+    // A blast at `at`: the cartoon explosion (ToonVFX: its little ball winds up for 0.2 s, then the boom), and on its
+    // boom the men round it thrown (Delirium) and the sound. Settings > Blast look: Fire, Green, Magenta, or the old
+    // plain flash at once.
     void Blast(Vector3 at)
     {
-        float radius = blastRadius;
-        foreach (var m in men)
+        float radius = blastRadius, speed = blastSpeed;
+        UnityEngine.Events.UnityAction Boom = () =>
         {
-            if (m.Rising) continue;
-            if (Vector3.Distance(m.Body.Hips.position, at) < radius) nm.Explode(m.Body.transform, at, radius, blastSpeed);
+            foreach (var m in men)
+            {
+                if (m.Rising || m.Body == null) continue;
+                if (Vector3.Distance(m.Body.Hips.position, at) < radius) nm.Explode(m.Body.transform, at, radius, speed);
+            }
+            Play(Sfx.Boom, at, 1f);
+        };
+        if (blastLook == 0)
+        {
+            Boom();
+            Flash(at, radius);
+            return;
         }
-        Flash(at, radius);
-        Play(Sfx.Boom, at, 1f);
+        // on the ground under it
+        Vector3 ground = at;
+        if (Physics.Raycast(at + Vector3.up * 0.5f, Vector3.down, out RaycastHit hit, 6f, ~0, QueryTriggerInteraction.Ignore)) ground = hit.point;
+        var look = blastLook == 2 ? ToonVfx.ToonRamp.Look.Green : blastLook == 3 ? ToonVfx.ToonRamp.Look.Magenta : ToonVfx.ToonRamp.Look.Fire;
+        var b = ToonVfx.ToonBlast.Spawn(ground, Mathf.Clamp(radius / 8f, 0.3f, 1.5f), look);
+        b.castLight = !OnQuest;
+        b.onHit.AddListener(Boom);
     }
 
     // ------------------------------------------------------------------ the screen (IMGUI: mouse and fingers alike)

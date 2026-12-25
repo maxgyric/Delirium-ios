@@ -18,6 +18,10 @@ public partial class Game
     bool paused;
     float gunPush = 1f;
     float speed = 1f, strength = 1f, diveGap = 2f, pokeForce = 110f, blastRadius = 6f, blastSpeed = 15f;
+    // the blast's look: 0 the old flash, 1 cartoon fire, 2 green, 3 magenta (Game.Blast)
+    static readonly string[] kBlastLooks = { "Flash", "Toon fire", "Toon green", "Toon magenta" };
+    const string kPrefBlastLook = "delirium.blastLook";
+    int blastLook = 1;
     int extra;                     // the extra reactions' bits (DeliriumRagdolls.Reactions)
     string bodyName = "Fitted";
     // parameters
@@ -525,6 +529,8 @@ public partial class Game
         if (Mathf.Abs(gp - gunPush) > 0.01f) { gunPush = gp; LoadGuns(); }
 
         Head("Blast");
+        int bl = Grid(kBlastLooks, 4, blastLook);
+        if (bl >= 0 && bl != blastLook) { blastLook = bl; PlayerPrefs.SetInt(kPrefBlastLook, bl); }
         blastRadius = Slide("Radius", blastRadius, 2f, 12f, " m");
         blastSpeed = Slide("Throw", blastSpeed, 4f, 40f, " m/s");
 

@@ -30,6 +30,7 @@ public partial class Game
         fpsCap = PlayerPrefs.GetInt(kPrefCap, 60);
         uiZoom = uiZoomPending = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefUi, 1f), 0.6f, 1.5f);
         SpringBones.Enabled = PlayerPrefs.GetInt(kPrefSprings, 1) == 1;
+        blastLook = Mathf.Clamp(PlayerPrefs.GetInt(kPrefBlastLook, 1), 0, 3);
         DiveSettingsLoad();
         SettingsApply();
     }

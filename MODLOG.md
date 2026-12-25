@@ -1145,3 +1145,13 @@ files (default.xex, the three exported files, the archives) are picked by the la
   (the main one: closed) draws every back face as meat (only seen through a hole anyway); other meshes (clothes,
   open) where the eye's line comes within the hole's width of its whole tube in the world (segment to segment). The
   meat: fibres, blots, a little fat, a wet glint, darker near the bullet's channel; a thin meat rim round each hole.
+
+## Cartoon explosion (2026-12-25)
+- Assets/ToonVFX (the stylized-vfx-master kit: ToonBlast, ToonRamp, ToonBlastGeometry, shaders in Resources so
+  they ship; the editor menu in Editor). A cel-shaded 3D blast: 0.2 s small ball winding up, a white flash and a
+  spiky star, hot puffs cream to yellow to orange to red, a curl ring on the ground, smoke going pink-maroon, the
+  cloud eaten open with holes and curls instead of fading, bits, a point light. All motion in vertex shaders.
+- Game.Blast spawns it on the ground under the point (scale radius/8, 0.3-1.5), and on its impact moment (onHit,
+  0.2 s) throws the men and plays the boom. Settings > Blast: Flash (the old sphere at once) / Toon fire / green /
+  magenta, saved (delirium.blastLook). No light on Quest.
+- Not yet run in Unity here; quality levels with MSAA 0 give its edges a little jag (AlphaToMask).
