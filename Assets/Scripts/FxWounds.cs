@@ -114,25 +114,23 @@ public partial class Game
         if (fx.Drops == null) return true;
         float amount = Mathf.Clamp(gun.Damage / 30f, 0.4f, 3f);
         Vector3 bodyVel = FxBodyVel(m);
-        // in: a puff and a few drops back out of the hole
+        // in: a crown of it and a puff back out of the hole
+        BloodBurst(Splash.Entry, at, normal * 1.1f - d * 0.5f + Rnd(0.15f), bodyVel, Mathf.Clamp(0.5f + 0.2f * amount, 0.5f, 1f));
         for (int i = 0; i < 2 + Mathf.RoundToInt(amount); i++)
-            Emit(fx.Mist, P(at + normal * 0.01f, bodyVel + (normal * 0.6f + Rnd(0.3f)), UnityEngine.Random.Range(0.05f, 0.1f) * Mathf.Sqrt(amount), UnityEngine.Random.Range(0.15f, 0.3f), kBloodMist));
+            Emit(fx.Mist, P(at + normal * 0.01f, bodyVel + (normal * 0.6f + Rnd(0.3f)), UnityEngine.Random.Range(0.08f, 0.16f) * Mathf.Sqrt(amount), UnityEngine.Random.Range(0.2f, 0.4f), kBloodMist));
         int back = Mathf.RoundToInt((OnQuest ? 4 : 6) * amount);
         for (int i = 0; i < back; i++)
-            Emit(fx.Drops, P(at + normal * 0.005f, bodyVel + (normal + Rnd(0.5f) - d * 0.3f) * UnityEngine.Random.Range(0.8f, 2.5f), UnityEngine.Random.Range(0.018f, 0.040f), UnityEngine.Random.Range(0.8f, 1.6f), kBlood));
+            Emit(fx.Drops, P(at + normal * 0.005f, bodyVel + (normal + Rnd(0.5f) - d * 0.3f) * UnityEngine.Random.Range(0.8f, 2.5f), DropSize(), UnityEngine.Random.Range(0.8f, 1.6f), kBlood));
         // out: a big gun's goes through and sprays on
         if (gun.Damage >= 30f || gun.Pellets)
         {
             int through = Mathf.RoundToInt((OnQuest ? 6 : 10) * amount);
+            BloodBurst(Splash.Exit, exit, d + Rnd(0.1f), bodyVel, Mathf.Clamp(0.46f + 0.28f * amount, 0.5f, 1.2f));
             for (int i = 0; i < through; i++)
-                Emit(fx.Drops, P(exit + d * 0.01f, bodyVel + (d + Rnd(0.35f)) * UnityEngine.Random.Range(2f, 5f), UnityEngine.Random.Range(0.022f, 0.054f), UnityEngine.Random.Range(0.6f, 1.4f), kBlood));
-            Emit(fx.Mist, P(exit, bodyVel + d * 1.5f, 0.14f * Mathf.Sqrt(amount), 0.35f, kBloodMist));
-            if (Physics.Raycast(exit + d * 0.05f, d, out var hit, 2.8f, VrWorldMask(), QueryTriggerInteraction.Ignore) && FxCanMark(hit.collider))
-            {
-                float size = UnityEngine.Random.Range(0.25f, 0.5f) * Mathf.Sqrt(amount);
-                FxMark(fx.Splat, hit.point, hit.normal, size, new Color(0.38f, 0.02f, 0.02f, 0.92f), hit.collider);
-                FxRunsFrom(hit.point, hit.normal, size, hit.collider);
-            }
+                Emit(fx.Drops, P(exit + d * 0.01f, bodyVel + (d + Rnd(0.35f)) * UnityEngine.Random.Range(2f, 5.5f), DropSize(), UnityEngine.Random.Range(0.6f, 1.4f), kBlood));
+            for (int i = 0; i < 2 + Mathf.RoundToInt(amount * 1.5f); i++)
+                Emit(fx.Mist, P(exit + d * (0.05f * i), bodyVel + d * UnityEngine.Random.Range(0.8f, 2.6f) + Rnd(0.35f), UnityEngine.Random.Range(0.16f, 0.3f) * Mathf.Sqrt(amount), UnityEngine.Random.Range(0.35f, 0.7f), kBloodMist));
+            BloodOnWall(exit + d * 0.05f, d, amount);
         }
         // his body: the bullet's hole through him, the blood round it (FxGore.cs)
         GoreShot(m, bone, at, exit, d, gun, GorePartRadius(m, bone), false);
@@ -185,18 +183,26 @@ public partial class Game
                     Play(Sfx.Squirt, p, 0.35f + 0.5f * left * w.Strength);
                 }
                 float into = beat - (w.NextPulse - now); // seconds into this beat
-                if (into < 0.28f && now >= w.NextDrop)
+                const float squeeze = 0.34f;
+                if (into < squeeze)
                 {
-                    w.NextDrop = now + (OnQuest ? 0.022f : 0.013f);
-                    float push = (1f - 0.7f * into / 0.28f) * (2f + 4.8f * left * w.Strength) * (w.M.Killed ? 0.65f : 1f);
-                    Emit(fx.Drops, P(p + n * 0.01f, v + (n + Rnd(0.12f)) * push, UnityEngine.Random.Range(0.022f, 0.040f), UnityEngine.Random.Range(0.8f, 1.5f), kBlood));
+                    // hardest at once, then easing off (so what's behind never catches up with what's ahead): a stream
+                    // of it (FxBlood.cs), a few drops torn off round it
+                    float env = 1f - 0.72f * Mathf.Clamp01(into / squeeze);
+                    float push = env * (1.3f + 3.1f * left * w.Strength) * (w.M.Killed ? 0.65f : 1f);
+                    StreamPour(w, p, n, v, push, (0.004f + 0.0045f * env) * (0.7f + 0.3f * left), dt);
+                    if (now >= w.NextDrop)
+                    {
+                        w.NextDrop = now + (OnQuest ? 0.05f : 0.028f);
+                        Emit(fx.Drops, P(p + n * 0.01f, v + (n + Rnd(0.16f)) * push * UnityEngine.Random.Range(0.8f, 1.05f), DropSize() * 0.8f, UnityEngine.Random.Range(0.8f, 1.5f), kBlood));
+                    }
                 }
-                else if (into >= 0.28f && now >= w.NextDrop)
+                else if (now >= w.NextDrop)
                 {
                     // between beats: it runs
                     w.NextDrop = now + 0.12f;
-                    if (UnityEngine.Random.value < 0.15f) GoreBleed(w.M, w.Bone, p, n, 1f, now - w.Start);
-                    Emit(fx.Drops, P(p + n * 0.01f, v + n * 0.25f + Rnd(0.1f), 0.022f, 1.2f, kBlood));
+                    if (UnityEngine.Random.value < 0.3f) GoreBleed(w.M, w.Bone, p, n, 1f, now - w.Start);
+                    Ooze(p, n, v, 0.017f);
                 }
             }
             else if (now >= w.NextDrop)
@@ -204,9 +210,17 @@ public partial class Game
                 // it bleeds: drops, fewer as it goes
                 w.NextDrop = now + Mathf.Lerp(0.6f, 0.14f, left * w.Strength) * UnityEngine.Random.Range(0.7f, 1.3f);
                 GoreBleed(w.M, w.Bone, p, n, w.Strength * left, now - w.Start); // (on him: a stain, drops running down him)
-                Emit(fx.Drops, P(p + n * 0.01f, v + n * 0.2f + Rnd(0.15f), UnityEngine.Random.Range(0.018f, 0.032f), 1.3f, kBlood));
+                Ooze(p, n, v, UnityEngine.Random.Range(0.011f, 0.020f));
             }
         }
+    }
+
+    // a drop out of a wound; one lying close over the floor feeds the pool under it instead
+    void Ooze(Vector3 p, Vector3 n, Vector3 v, float size)
+    {
+        if (v.sqrMagnitude < 1f && Physics.Raycast(p + Vector3.up * 0.03f, Vector3.down, out var g, 0.26f, VrWorldMask(), QueryTriggerInteraction.Ignore) && FxCanMark(g.collider))
+            FxDropLanded(g.point, g.normal, g.collider, Vector3.down, 1.3f, true);
+        else Emit(fx.Drops, P(p + n * 0.01f, v + n * 0.2f + Rnd(0.12f), size, 1.3f, kBlood));
     }
 
     // ------------------------------------------------------------------ falls
@@ -245,10 +259,14 @@ public partial class Game
                 FxMake();
                 if (fx.Drops == null) continue;
                 Vector3 at = g.point + Vector3.up * 0.05f;
+                BloodBurst(Splash.Crown, g.point, g.normal, Vector3.zero, 0.45f + 0.65f * k);
                 for (int i = 0; i < Mathf.RoundToInt((OnQuest ? 8 : 14) * (0.5f + k)); i++)
-                    Emit(fx.Drops, P(at + Rnd(0.15f), (Vector3.up * 0.8f + Rnd(1f)) * UnityEngine.Random.Range(1f, 3f + 3f * k), UnityEngine.Random.Range(0.022f, 0.054f), UnityEngine.Random.Range(0.5f, 1.1f), kBlood));
+                    Emit(fx.Drops, P(at + Rnd(0.15f), (Vector3.up * 0.8f + Rnd(1f)) * UnityEngine.Random.Range(1f, 3f + 3f * k), DropSize(), UnityEngine.Random.Range(0.5f, 1.1f), kBlood));
                 if (FxCanMark(g.collider))
-                    FxMark(fx.Pool, g.point, g.normal, 0.35f + 0.6f * k, kPoolTint, g.collider);
+                {
+                    BloodMark(15, g.point, g.normal, 0.7f + 0.9f * k, Vector3.zero, 1f, g.collider);
+                    FxMark(fx.Pool, g.point, g.normal, 0.3f + 0.45f * k, Color.white, g.collider);
+                }
                 // and he bleeds a while from where he hit (his head, from high enough)
                 Transform part = k > 0.5f ? m.Body.Bone("Head") : m.Body.Hips;
                 if (part != null)

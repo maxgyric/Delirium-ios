@@ -1190,3 +1190,25 @@ files (default.xex, the three exported files, the archives) are picked by the la
   away from the eye). The glow sits behind him, not across his limbs.
 - Check: the .shader's own HLSL (a small UnityCG shim) -> glslang -> spirv-cross -> WebGL2, drawn with the C#'s meshes
   and arrays. The CI log now prints shader compile errors ("shader errors: N").
+
+## Blood, redone as a liquid (2026-12-26)
+- One lit model for all of it (Resources/Blood/DeliriumBlood.cginc): thin bright, deep nearly black (exp of its
+  thickness), Fresnel mirror of the ambient (warm-tinted: a blue sky over red goes mauve), a hard sun glint, dries brown.
+- In the air (FxBlood.cs): bursts sculpted in Blender 5.3 (Tools/blender/blood_bursts.py on the user's PC through its MCP,
+  D:\delirium repo\Blood-VFX): fingers + a film between them that tears in holes + threads that pinch into drops, points ->
+  SDF grid -> fillet -> mesh, 8 bursts (Entry x2, Exit x3, Punch, Crown x2), 9-15 frames at 30 fps, packed in
+  BloodBursts.bytes (positions u16, normals and speeds s8, thickness u8). A vertex's speed carries it between frames
+  (smooth in slow motion); gravity and the body's speed move the whole burst (all launched at once). An artery's spurt:
+  a tube through points on their own ballistic ways, 150 a second, beading after ~0.1 s (it must start at its fastest
+  and ease off, or what follows overtakes the front and the tube folds). Drops: lit round impostors. Mist: torn noise.
+- What it leaves (FxPools.cs, DeliriumBloodMark.shader): BloodMarks.png (Tools/blood_marks.py: 4 x 4 cells, RG normal, B
+  thickness, A distance to the edge): straight drops, slanted ones (cell and stretch by the angle it hit at, the tail its
+  way on), spatters, a splat. A second drop in one place starts a pool; pools creep out to what they've taken, ring when a
+  drop falls in, run together when they touch, dry from the edge in. Runs: drawn whole by the shader (wander, a fat head,
+  a drained trail), going by fits and starts. A wound close over the floor feeds the pool under it (Ooze).
+- On him (FxGore.cs, DeliriumGore.shader): runners leave threads thinner than the volume's 1.8 cm voxel (each voxel keeps
+  how far inside the thread it is: the edge falls right between them; before, thin runs broke into dots), wander, hang; the
+  blood stands up (normal from the screen's derivatives of its height), wet, dries 25-95 s after the last bleed.
+- Textures are data: Assets/Editor/BloodTextures.cs imports Resources/Blood/ linear.
+- Checked: C# against Unity stubs; every blood shader (the gore one wrapped) compiled with glslang and drawn in WebGL2 with
+  the real files. Not yet run in Unity.

@@ -5,7 +5,8 @@
 //    cut through his skin and clothes, its edge a dark bruised ring; inside him (the back faces seen through a hole)
 //    dark flesh;
 //  - blood on him: a volume over his bind pose (red: blood, green: bruises), painted where he bleeds and where it
-//    runs down him; uneven at its edges, wet where it's thick;
+//    runs down him; uneven at its edges, standing up off him, wet (the sky and the sun in it), thin red to nearly
+//    black where it's thick; dry and brown a while after he stops bleeding (_BloodDry);
 //  - pale as he loses blood.
 Shader "Delirium/Gore"
 {
@@ -39,6 +40,7 @@ Shader "Delirium/Gore"
         float4 _GoreMin, _GoreInv;          // the volume's corner and 1 / its size (bind pose space, m)
         float4 _HoleA[40], _HoleB[40];      // each hole: its two ends (xyz) and its width there (w, radius)
         float4 _HoleWA[40], _HoleWB[40];    // each hole's tube in the world now: its ends (w: how near its line counts as through it)
+        float _BloodDry;                    // how dry the blood on him is (0..1)
         float _HoleN, _Pale, _OrigCull, _Inside;  // _Inside: his skin (a closed mesh: every back face of it is inside him)
 
         struct Input
@@ -47,7 +49,15 @@ Shader "Delirium/Gore"
             float4 color : COLOR;
             float3 refPos;
             float3 worldPos;
+            float3 worldNormal;
             float face : VFACE;
+        };
+
+        struct GoreOut
+        {
+            half3 Albedo, Normal, Emission;
+            half3 Bump;     // the blood's surface: how it leans off his (world)
+            half Specular, Gloss, Alpha;
         };
 
         void vert(inout appdata_full v, out Input o)
@@ -94,16 +104,18 @@ Shader "Delirium/Gore"
             return m;
         }
 
-        half4 LightingGore(SurfaceOutput s, half3 lightDir, half3 viewDir, half atten)
+        half4 LightingGore(GoreOut s, half3 lightDir, half3 viewDir, half atten)
         {
-            half ndl = dot(s.Normal, lightDir);
+            half3 N = normalize(s.Normal + s.Bump);
+            half ndl = dot(N, lightDir);
             half diff = _Toon > 0.5 ? lerp(_ShadowLevel, 1.0, smoothstep(-0.05, 0.2, ndl) * lerp(0.5, 1.0, atten)) : max(0, ndl) * atten;
             half3 h = normalize(lightDir + viewDir);
-            half spec = pow(max(0, dot(s.Normal, h)), 40.0) * s.Gloss * atten;
-            return half4(s.Albedo * _LightColor0.rgb * diff + _LightColor0.rgb * spec * 0.7, 1);
+            half nh = max(0, dot(N, h));
+            half spec = (pow(nh, 260.0) * 3.5 + pow(nh, 50.0) * 0.35) * s.Gloss * atten * step(0, ndl);
+            return half4(s.Albedo * _LightColor0.rgb * diff + _LightColor0.rgb * spec, 1);
         }
 
-        void surf (Input IN, inout SurfaceOutput o)
+        void surf (Input IN, inout GoreOut o)
         {
             fixed4 c = tex2D(_MainTex, IN.uv_MainTex) * _Color * IN.color;
             clip(c.a - _Cutoff);
@@ -141,12 +153,29 @@ Shader "Delirium/Gore"
             c.rgb = lerp(c.rgb, Meat(p) * 1.1, rim * 0.85);
             // blood: soaked in where it's thin, dark and wet where it's thick; its edge uneven
             float blood = max(g.r, ring * 0.9);
-            float edge = 0.12 + grain * 0.22;
-            float m = smoothstep(edge, edge + 0.08, blood);
-            half3 red = lerp(half3(0.42, 0.015, 0.01), half3(0.17, 0.0, 0.0), saturate(blood * 1.5 - 0.4));
-            c.rgb = lerp(c.rgb, red * (0.85 + 0.3 * grain), m * 0.96);
-            o.Gloss = m * saturate(blood * 1.6) * 0.9;
+            float edge = 0.165 + (Noise(p * 38.0) * 0.7 + grain * 0.3) * 0.12;
+            float aa = fwidth(blood) + 0.02;
+            float m = smoothstep(edge - aa * 0.5, edge + aa * 0.5 + 0.03, blood);
+            // how thick it stands: a film just in from its edge, then deep
+            float deep = saturate((blood - edge) * 2.2);
+            half3 red = lerp(half3(0.25, 0.005, 0.003), half3(0.030, 0.0004, 0.0004), 1.0 - exp(-deep * 3.4));
+            red = lerp(red, half3(0.045, 0.0075, 0.0035) * (0.8 + 0.5 * grain), _BloodDry);
+            c.rgb = lerp(c.rgb, red, m * lerp(0.93, 0.985, saturate(deep * 2.0)));
+            o.Gloss = m * (0.45 + 0.55 * deep) * (1.0 - 0.8 * _BloodDry);
             o.Specular = 0.5;
+            // its surface: rounded up from its edge, lumpy (Mikkelsen's: from how its height changes on the screen)
+            float3 wn = normalize(IN.worldNormal);
+            float hgt = (sqrt(saturate((blood - edge) * 3.5) + 0.002) + grain * 0.12) * 0.0042 * m;
+            float3 sx = ddx(IN.worldPos), sy = ddy(IN.worldPos);
+            float3 r1 = cross(sy, wn), r2 = cross(wn, sx);
+            float det = dot(sx, r1);
+            float3 grad = sign(det) * (ddx(hgt) * r1 + ddy(hgt) * r2) / max(abs(det), 1e-9);
+            o.Bump = -clamp(grad, -1.2, 1.2) * m * (1.0 - 0.6 * _BloodDry);
+            // the sky in it
+            float3 vd = normalize(_WorldSpaceCameraPos - IN.worldPos);
+            float3 bn = normalize(wn + o.Bump);
+            float fr = 0.035 + 0.965 * pow(1.0 - saturate(dot(bn, vd)), 5.0);
+            half3 sky = max(0, ShadeSH9(half4(reflect(-vd, bn), 1))) * half3(1.0, 0.75, 0.7) * fr * o.Gloss * (_Toon > 0.5 ? 0.6 : 1.0);
 
             // a back face: inside him, seen through a hole (his skin's: all of them; another mesh's: where the line from
             // the eye to it passes through a hole's tube); else as the material had it (not drawn, or its other side)
@@ -171,12 +200,13 @@ Shader "Delirium/Gore"
                 half3 meat = Meat(p) * lerp(0.3, 1.0, near);
                 o.Albedo = meat * 0.25;
                 o.Gloss = 0;
+                o.Bump = 0;
                 o.Emission = meat * 0.55 + smoothstep(0.75, 0.95, Noise(p * 140.0)) * half3(0.25, 0.08, 0.07);
             }
             else
             {
                 o.Albedo = c.rgb;
-                o.Emission = tex2D(_EmissionMap, IN.uv_MainTex).rgb * _EmissionColor.rgb * lerp(fixed3(1, 1, 1), c.rgb, _EmissionBase) * (1 - m);
+                o.Emission = tex2D(_EmissionMap, IN.uv_MainTex).rgb * _EmissionColor.rgb * lerp(fixed3(1, 1, 1), c.rgb, _EmissionBase) * (1 - m) + sky;
             }
             o.Alpha = 1;
         }

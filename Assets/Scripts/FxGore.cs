@@ -43,6 +43,7 @@ public partial class Game
         public readonly List<Mesh> Meshes = new List<Mesh>();
         public MaterialPropertyBlock Mpb;
         public float Lost;          // how pale (0..1)
+        public float Bled, Dry;     // when he last bled; how dry the blood on him is
         public readonly List<Runner> Runs = new List<Runner>();
     }
 
@@ -51,7 +52,9 @@ public partial class Game
         public int Part;
         public Transform Bone;
         public Vector3 Local;
-        public float Vol, Age;
+        public float Vol, Age, Seed;
+        public Vector3 Was; // (bind pose) where its trail has got to
+        public bool HasWas;
     }
 
     readonly Dictionary<Man, Gore> gores = new Dictionary<Man, Gore>();
@@ -270,6 +273,7 @@ public partial class Game
             }
         }
         g.Lost = Mathf.Min(1f, g.Lost + (pellet ? 0.01f : 0.03f));
+        g.Bled = Time.time;
         g.Props = true;
     }
 
@@ -388,7 +392,38 @@ public partial class Game
         if (g.Runs.Count >= (OnQuest ? 6 : 14)) return;
         int part = GorePartOf(m, bone);
         if (part < 0) return;
-        g.Runs.Add(new Runner { Part = part, Bone = bone, Local = bone.InverseTransformPoint(at), Vol = vol });
+        g.Runs.Add(new Runner { Part = part, Bone = bone, Local = bone.InverseTransformPoint(at), Vol = vol, Seed = UnityEngine.Random.value * 50f });
+    }
+
+    // A thread of blood from a to b (bind pose places), `r` round it, thinner than the volume's own grain: each voxel
+    // near it keeps how far inside it lies, so between them its edge falls where it should (what's there already
+    // stays if it's more)
+    static void GoreThread(Gore g, Vector3 a, Vector3 b, float r)
+    {
+        if (g?.Vol == null) return;
+        float reach = r + g.Vox * 1.1f;
+        Vector3 lo = Vector3.Min(a, b) - Vector3.one * reach, hi = Vector3.Max(a, b) + Vector3.one * reach;
+        int x0 = Mathf.Max(0, Mathf.FloorToInt((lo.x - g.Min.x) / g.Vox)), x1 = Mathf.Min(g.Nx - 1, Mathf.FloorToInt((hi.x - g.Min.x) / g.Vox));
+        int y0 = Mathf.Max(0, Mathf.FloorToInt((lo.y - g.Min.y) / g.Vox)), y1 = Mathf.Min(g.Ny - 1, Mathf.FloorToInt((hi.y - g.Min.y) / g.Vox));
+        int z0 = Mathf.Max(0, Mathf.FloorToInt((lo.z - g.Min.z) / g.Vox)), z1 = Mathf.Min(g.Nz - 1, Mathf.FloorToInt((hi.z - g.Min.z) / g.Vox));
+        Vector3 ab = b - a;
+        float abab = Mathf.Max(Vector3.Dot(ab, ab), 1e-10f);
+        bool any = false;
+        for (int z = z0; z <= z1; z++)
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    Vector3 p = g.Min + new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) * g.Vox;
+                    float t = Mathf.Clamp01(Vector3.Dot(p - a, ab) / abab);
+                    float d = (p - (a + ab * t)).magnitude;
+                    // (Delirium/Gore draws it from about 0.23 up)
+                    int v = Mathf.RoundToInt(Mathf.Clamp01(0.23f + (r - d) / g.Vox * 0.42f) * 255f);
+                    int i = ((z * g.Ny + y) * g.Nx + x) * g.Stride;
+                    if (v <= g.Vol[i]) continue;
+                    g.Vol[i] = (byte)v;
+                    any = true;
+                }
+        if (any) g.Dirty = true;
     }
 
     void GoreRunnersStep(Gore g, float dt)
@@ -410,7 +445,7 @@ public partial class Game
             // off his underside: a drop falls (most of what's left)
             if (under > 0.82f && fx?.Drops != null)
             {
-                Emit(fx.Drops, P(p + n * 0.01f, bodyVel + down * 0.4f + Rnd(0.08f), UnityEngine.Random.Range(0.016f, 0.028f), 1.4f, kBlood));
+                Emit(fx.Drops, P(p + n * 0.01f, bodyVel + down * 0.4f + Rnd(0.08f), UnityEngine.Random.Range(0.012f, 0.020f), 1.4f, kBlood));
                 r.Vol -= 0.5f;
                 if (r.Vol <= 0f) { g.Runs.RemoveAt(k); continue; }
             }
@@ -423,9 +458,12 @@ public partial class Game
                 r.Vol -= dt * 0.6f;
                 continue;
             }
-            // down the slope, slower as it thins
-            float speed = (0.05f + 0.07f * Mathf.Min(r.Vol, 1.5f)) * steep;
-            Vector3 q = p + slide / steep * speed * dt;
+            // down the slope, slower as it thins; it wanders, and hangs a moment here and there before it goes on
+            float hang = Mathf.PerlinNoise(r.Seed, r.Age * 0.9f);
+            float speed = (0.05f + 0.07f * Mathf.Min(r.Vol, 1.5f)) * steep * Mathf.Clamp(hang * 3f - 0.75f, 0.06f, 1.5f);
+            Vector3 way = slide / steep;
+            way = (way + Vector3.Cross(way, n) * ((Mathf.PerlinNoise(r.Seed + 9f, r.Age * 1.7f) - 0.5f) * 0.75f)).normalized;
+            Vector3 q = p + way * speed * dt;
             // still on him: on this part or the next it's come onto
             int best = -1;
             float bestOff = 0.045f;
@@ -443,7 +481,7 @@ public partial class Game
             if (best < 0)
             {
                 // off him: it falls
-                if (fx?.Drops != null) Emit(fx.Drops, P(q, bodyVel + slide * 0.2f + down * 0.3f, UnityEngine.Random.Range(0.016f, 0.026f), 1.4f, kBlood));
+                if (fx?.Drops != null) Emit(fx.Drops, P(q, bodyVel + slide * 0.2f + down * 0.3f, UnityEngine.Random.Range(0.012f, 0.018f), 1.4f, kBlood));
                 g.Runs.RemoveAt(k);
                 continue;
             }
@@ -451,7 +489,19 @@ public partial class Game
             r.Bone = bone;
             r.Local = bone.InverseTransformPoint(onto);
             Vector3 n2 = (onto - Closest(m, best, onto, n));
-            GorePaintAt(g, bone, onto, n2.sqrMagnitude > 1e-8f ? n2.normalized : n, 0.008f + 0.004f * Mathf.Min(r.Vol, 1f), 0.55f);
+            n2 = n2.sqrMagnitude > 1e-8f ? n2.normalized : n;
+            // its trail: a thread along his surface (a little sheet of it through the skin, wherever that lies exactly)
+            float thick = 0.0065f + 0.0045f * Mathf.Min(r.Vol, 1.2f);
+            if (GoreRef(g, bone, onto - n2 * 0.03f, out Vector3 t0) && GoreRef(g, bone, onto + n2 * 0.02f, out Vector3 t1))
+            {
+                Vector3 mid = (t0 + t1) * 0.5f;
+                if (!r.HasWas || (mid - r.Was).sqrMagnitude > 0.004f * 0.004f)
+                {
+                    GoreThread(g, t0, t1, thick);
+                    r.Was = mid;
+                    r.HasWas = true;
+                }
+            }
             r.Vol -= dt * 0.18f;
         }
     }
@@ -488,7 +538,10 @@ public partial class Game
             // (his body gone, or another in its place: a model loaded for him)
             if (kv.Key.Body == null || kv.Key.Body != g.Body) { if (gone == null) gone = new List<Man>(); gone.Add(kv.Key); continue; }
             if (g.Failed) continue;
-            if (g.Runs.Count > 0) GoreRunnersStep(g, dt);
+            if (g.Runs.Count > 0) { GoreRunnersStep(g, dt); g.Bled = Time.time; }
+            // it dries on him, a while after the last of it came
+            float dry = Mathf.Clamp01((Time.time - g.Bled - 25f) / 70f);
+            if (Mathf.Abs(dry - g.Dry) > 0.02f || (dry == 0f && g.Dry != 0f)) { g.Dry = dry; g.Props = true; }
             if (g.Dirty && Time.time >= g.UploadAt)
             {
                 g.Dirty = false;
@@ -521,6 +574,7 @@ public partial class Game
                 g.Mpb.SetVectorArray("_HoleA", g.HoleA);
                 g.Mpb.SetVectorArray("_HoleB", g.HoleB);
                 g.Mpb.SetFloat("_HoleN", g.Holes);
+                g.Mpb.SetFloat("_BloodDry", g.Dry);
                 g.Mpb.SetFloat("_Pale", Mathf.Clamp01(g.Lost) * 0.75f);
                 foreach (var r in g.Rends)
                 {
@@ -540,6 +594,7 @@ public partial class Game
         if (g == null) return;
         GorePaintAt(g, bone, at, n, 0.02f + Mathf.Min(age, 20f) * 0.0018f, 0.12f * strength);
         g.Lost = Mathf.Min(1f, g.Lost + 0.004f * strength);
+        g.Bled = Time.time;
         g.Props = true;
         // runs down him unless he's flying (then it's flung off)
         if (FxBodyVel(m).magnitude < 2.5f && UnityEngine.Random.value < 0.75f) GoreRunner(m, bone, at, UnityEngine.Random.Range(0.6f, 1.4f) * Mathf.Max(strength, 0.5f));

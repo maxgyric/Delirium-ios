@@ -1,6 +1,6 @@
 // Effects: blood (a spray and a mist where a bullet or a hard punch goes in, drops that fall and leave splats, a
 // splat on the wall behind), bullets' impacts (sparks, dust, a hole), tracers, and the muzzle (a flash, a light, a
-// few sparks, smoke, a shell). All made here (textures drawn in code, Hidden/Delirium/Fx in Resources): one
+// few sparks, smoke, a shell). The blood itself: FxBlood.cs, FxPools.cs, Resources/Blood. The rest made here (textures drawn in code, Hidden/Delirium/Fx in Resources): one
 // particle system each, emitted into by hand (each particle its own place, speed, size), and a pool of marks
 // (quads on the walls and floors, the oldest reused).
 using System;
@@ -11,7 +11,7 @@ public partial class Game
 {
     class FxSet
     {
-        public ParticleSystem Mist, Drops, Sparks, Dust, Smoke, Flash, Tracer, Shell, Splash;
+        public ParticleSystem Mist, Drops, Micro, Sparks, Dust, Smoke, Flash, Tracer, Shell, Splash;
         public Material Splat, Hole, Pool, Run;
         public Light Light;
     }
@@ -39,7 +39,6 @@ public partial class Game
             float rays = Mathf.Pow(Mathf.Abs(Mathf.Cos(a * 2.5f)), 6f);
             return Mathf.Clamp01((1f - r) * (0.45f + rays * 0.8f) * 1.6f - r * 0.3f);
         }, false);
-        var splat = FxSplatTex(128);
         var hole = FxTex(64, (x, y) =>
         {
             float r = Mathf.Sqrt(x * x + y * y);
@@ -50,8 +49,9 @@ public partial class Game
         DontDestroyOnLoad(root);
         fx = new FxSet
         {
-            Mist = FxSystem(root, "Blood mist", FxMat(sh, soft, false), 0.15f, OnQuest ? 80 : 200, false, 0f),
-            Drops = FxSystem(root, "Blood drops", FxMat(sh, blob, false), 1f, OnQuest ? 160 : 400, true, 0.03f),
+            Mist = FxSystem(root, "Blood mist", BloodMat("BloodDrop", 1f) ?? FxMat(sh, soft, false), 0.15f, OnQuest ? 80 : 200, false, 0f),
+            Drops = FxSystem(root, "Blood drops", BloodMat("BloodDrop", 0f) ?? FxMat(sh, blob, false), 1f, OnQuest ? 160 : 400, true, 0.007f),
+            Micro = FxSystem(root, "Blood specks", BloodMat("BloodDrop", 0f) ?? FxMat(sh, blob, false), 1f, OnQuest ? 80 : 220, true, 0.006f),
             Sparks = FxSystem(root, "Sparks", FxMat(sh, blob, true), 0.9f, OnQuest ? 120 : 300, true, 0.006f),
             Dust = FxSystem(root, "Dust", FxMat(sh, soft, false), -0.05f, OnQuest ? 80 : 200, false, 0f),
             Smoke = FxSystem(root, "Gun smoke", FxMat(sh, soft, false), -0.04f, OnQuest ? 60 : 160, false, 0f),
@@ -59,14 +59,17 @@ public partial class Game
             Tracer = FxSystem(root, "Tracers", FxMat(sh, blob, true), 0f, 60, true, 0.0035f),
             Shell = FxSystem(root, "Shells", FxMat(sh, blob, false), 1f, 40, true, 0.004f),
             Splash = FxSystem(root, "Splash", FxMat(sh, soft, false), 1f, OnQuest ? 80 : 200, true, 0.02f), // (Water.cs)
-            Splat = FxMat(sh, splat, false, -2f),
+            // (what blood leaves: FxPools.cs)
+            Splat = BloodMat("BloodMark", 0f),
+            Pool = BloodMat("BloodMark", 1f),
+            Run = BloodMat("BloodMark", 2f),
             Hole = FxMat(sh, hole, false, -2f),
-            Pool = FxMat(sh, FxPoolTex(96), false, -2f),
-            Run = FxMat(sh, FxRunTex(32, 128), false, -3f),
         };
         // the drops and shells land; a drop leaves a splat where it does
         FxCollide(fx.Drops, 0.05f, 1f, true);
-        FxSolid(fx.Drops, 1.3f);
+        FxSolid(fx.Drops, 1.15f);
+        FxSolid(fx.Micro, 1.1f);
+        BloodLoad(); // (FxBlood.cs)
         FxCollide(fx.Shell, 0.45f, 0f, false);
         var lgo = new GameObject("Muzzle light");
         lgo.transform.SetParent(root.transform, false);
@@ -108,26 +111,6 @@ public partial class Game
         t.SetPixels32(px);
         t.Apply(true, true);
         return t;
-    }
-
-    // a splat: a blob and drops flung round it, uneven edges (white: the mark's colour tints it)
-    static Texture2D FxSplatTex(int n)
-    {
-        var rnd = new System.Random(7);
-        var dots = new List<Vector3>(); // x, y, radius
-        dots.Add(new Vector3(0f, 0f, 0.42f));
-        for (int i = 0; i < 9; i++) { float a = (float)rnd.NextDouble() * 6.283f, d = 0.15f + (float)rnd.NextDouble() * 0.25f; dots.Add(new Vector3(Mathf.Cos(a) * d, Mathf.Sin(a) * d, 0.12f + (float)rnd.NextDouble() * 0.14f)); }
-        for (int i = 0; i < 16; i++) { float a = (float)rnd.NextDouble() * 6.283f, d = 0.5f + (float)rnd.NextDouble() * 0.4f; dots.Add(new Vector3(Mathf.Cos(a) * d, Mathf.Sin(a) * d, 0.025f + (float)rnd.NextDouble() * 0.05f)); }
-        return FxTex(n, (x, y) =>
-        {
-            float a = 0f;
-            foreach (var d in dots)
-            {
-                float r = Mathf.Sqrt((x - d.x) * (x - d.x) + (y - d.y) * (y - d.y));
-                a = Mathf.Max(a, Mathf.Clamp01((d.z - r) / Mathf.Max(0.01f, d.z * 0.25f)));
-            }
-            return a * (0.8f + 0.2f * Mathf.PerlinNoise(x * 9f, y * 9f));
-        }, false);
     }
 
     static ParticleSystem FxSystem(GameObject root, string name, Material mat, float gravity, int max, bool stretch, float stretchBy)
@@ -213,7 +196,9 @@ public partial class Game
     static void Emit(ParticleSystem ps, ParticleSystem.EmitParams p) { if (ps != null) ps.Emit(p, 1); }
     static Vector3 Rnd(float r) => UnityEngine.Random.insideUnitSphere * r;
 
-    static readonly Color kBlood = new Color(0.62f, 0.03f, 0.03f, 1f), kBloodMist = new Color(0.55f, 0.04f, 0.04f, 0.45f);
+    // (the blood's shaders have its colour; a mist's red and green say where in the noise it's torn from)
+    static readonly Color kBlood = Color.white;
+    static Color kBloodMist => new Color(UnityEngine.Random.value, UnityEngine.Random.value, 0f, UnityEngine.Random.Range(0.75f, 1f));
 
     // where something goes into a man, `dir` its way; amount: 1 a pistol's bullet
     void FxBlood(Vector3 at, Vector3 dir, float amount)
@@ -222,25 +207,34 @@ public partial class Game
         if (fx.Mist == null) return;
         dir = dir.sqrMagnitude > 1e-6f ? dir.normalized : Vector3.up;
         amount = Mathf.Clamp(amount, 0.2f, 3f);
-        int mist = Mathf.RoundToInt(3 + amount * 2), drops = Mathf.RoundToInt((OnQuest ? 6 : 10) * amount);
+        int mist = Mathf.RoundToInt(2 + amount * 2), drops = Mathf.RoundToInt((OnQuest ? 5 : 9) * amount);
+        // the liquid itself: a blow's fan, or a bullet's jet on and a little back
+        if (amount < 0.65f) BloodBurst(Splash.Punch, at, (dir + Vector3.up * 0.35f + Rnd(0.25f)), Vector3.zero, 0.3f + 0.45f * amount);
+        else
+        {
+            BloodBurst(Splash.Exit, at + dir * 0.04f, dir + Rnd(0.12f), Vector3.zero, 0.42f + 0.26f * amount);
+            BloodBurst(Splash.Entry, at, -dir + Rnd(0.2f), Vector3.zero, 0.45f + 0.15f * amount);
+        }
         for (int i = 0; i < mist; i++)
-            Emit(fx.Mist, P(at + Rnd(0.03f), dir * UnityEngine.Random.Range(0.2f, 1.2f) - dir * 0.6f * (i % 2) + Rnd(0.35f), UnityEngine.Random.Range(0.08f, 0.18f) * Mathf.Sqrt(amount), UnityEngine.Random.Range(0.25f, 0.5f), kBloodMist));
+            Emit(fx.Mist, P(at + Rnd(0.03f), dir * UnityEngine.Random.Range(0.2f, 1.6f) - dir * 0.6f * (i % 2) + Rnd(0.35f), UnityEngine.Random.Range(0.12f, 0.26f) * Mathf.Sqrt(amount), UnityEngine.Random.Range(0.3f, 0.6f), kBloodMist));
         for (int i = 0; i < drops; i++)
         {
             // most out the far side, some back toward the shooter
             Vector3 way = (i % 3 == 0 ? -dir * 0.6f : dir) + Rnd(0.55f) + Vector3.up * 0.25f;
-            Emit(fx.Drops, P(at + Rnd(0.02f), way * UnityEngine.Random.Range(1.2f, 4.5f), UnityEngine.Random.Range(0.022f, 0.054f), UnityEngine.Random.Range(0.6f, 1.4f), kBlood));
+            Emit(fx.Drops, P(at + Rnd(0.02f), way * UnityEngine.Random.Range(1.2f, 4.5f), DropSize(), UnityEngine.Random.Range(0.6f, 1.4f), kBlood));
         }
         // the wall behind him
-        if (amount >= 0.6f && Physics.Raycast(at + dir * 0.25f, dir, out var hit, 2.8f, VrWorldMask(), QueryTriggerInteraction.Ignore) && FxCanMark(hit.collider))
-        {
-            float size = UnityEngine.Random.Range(0.25f, 0.5f) * Mathf.Sqrt(amount);
-            FxMark(fx.Splat, hit.point, hit.normal, size, new Color(0.38f, 0.02f, 0.02f, 0.92f), hit.collider);
-            FxRunsFrom(hit.point, hit.normal, size, hit.collider);
-        }
+        if (amount >= 0.6f) BloodOnWall(at + dir * 0.25f, dir, amount);
         // and a drip below
         if (amount >= 0.8f && Physics.Raycast(at, Vector3.down, out var floor, 2.5f, VrWorldMask(), QueryTriggerInteraction.Ignore) && FxCanMark(floor.collider))
-            FxMark(fx.Pool, floor.point, floor.normal, UnityEngine.Random.Range(0.08f, 0.16f), kPoolTint, floor.collider);
+            FxDropLanded(floor.point, floor.normal, floor.collider, Vector3.down * 4f, 1.8f, false);
+    }
+
+    // a drop's size: mostly small, now and then a fat one
+    static float DropSize()
+    {
+        float u = UnityEngine.Random.value;
+        return Mathf.Lerp(0.006f, 0.021f, u * u * u);
     }
 
     // a bullet on the map: sparks, dust, a hole
@@ -302,6 +296,7 @@ public partial class Game
         WoundsUpdate();
         GoreUpdate();
         FallsUpdate();
+        BloodUpdate();
         if (fx?.Light == null || !fx.Light.enabled) return;
         fxLightT -= Time.deltaTime;
         if (fxLightT <= 0f) fx.Light.enabled = false;
@@ -386,15 +381,18 @@ public partial class Game
         }
         else
         {
-            for (int tries = 0; tries < fxMarks.Count && g == null; tries++)
+            int n = fxMarks.Count;
+            for (int tries = 0; tries < n * 2 && fxMarks.Count > 0 && g == null; tries++)
             {
                 fxMarkNext = (fxMarkNext + 1) % fxMarks.Count;
                 g = fxMarks[fxMarkNext];
+                // (a grown pool only if there's nothing else)
+                if (g != null && tries < n && fxMarkInfo.TryGetValue(g, out var old) && old.Pool && old.Size > 0.25f) { g = null; continue; }
                 if (g == null) { fxMarks.RemoveAt(fxMarkNext); fxMarkNext = Mathf.Max(0, fxMarkNext - 1); }
             }
             if (g == null) return null;
         }
-        fxMarkInfo[g] = new MarkInfo { Normal = normal, Size = size, Pool = mat == fx.Pool };
+        fxMarkInfo[g] = new MarkInfo { Normal = normal, Size = size, Pool = mat == fx.Pool, Hole = mat == fx.Hole };
         var mr = g.GetComponent<MeshRenderer>();
         mr.sharedMaterial = mat;
         var mpb = new MaterialPropertyBlock();
@@ -406,6 +404,7 @@ public partial class Game
         g.transform.localScale = Vector3.one * size;
         g.transform.SetPositionAndRotation(at + normal * 0.006f, Quaternion.LookRotation(normal) * Quaternion.Euler(0f, 0f, UnityEngine.Random.Range(0f, 360f)));
         if (parent != null) g.transform.SetParent(parent, true);
+        if (mat == fx.Pool || mat == fx.Splat) BloodMarkMade(g, fxMarkInfo[g]); // (FxPools.cs)
         return g;
     }
 
@@ -416,6 +415,7 @@ public partial class Game
         fxMarks.Clear();
         fxMarkInfo.Clear();
         FxRunsClear();
+        BloodClear();
         fxMarkNext = 0;
     }
 
@@ -439,7 +439,7 @@ public partial class Game
             for (int i = 0; i < n && budget >= 1f; i++)
             {
                 budget -= 1f;
-                G.FxDropLanded(events[i].intersection, events[i].normal, c);
+                G.FxDropLanded(events[i].intersection, events[i].normal, c, events[i].velocity, 1f, false);
             }
         }
     }

@@ -430,6 +430,7 @@ public partial class Game : MonoBehaviour
         // GTA IV's clips for Hero and the get-ups, from the game's folder (the exe's own, else the Playroom's copy)
         StartClips();
         AddMan();
+        try { FxMake(); } catch (Exception e) { Debug.LogWarning("[Fx] " + e.Message); } // (now, not at the first shot: its meshes take a moment)
         FilesInit(); // your own models and map from the last time (Models.cs)
     }
 
