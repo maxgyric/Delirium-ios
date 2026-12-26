@@ -21,8 +21,9 @@ Shader "Delirium/Lit"
         Cull [_Cull]
 
         CGPROGRAM
-        #pragma surface surf Lambert addshadow fullforwardshadows
+        #pragma surface surf SoftLit addshadow fullforwardshadows
         #pragma target 3.0
+        #include "../Resources/DeliriumSoft.cginc"
 
         sampler2D _MainTex;
         sampler2D _LightMap;
@@ -35,7 +36,14 @@ Shader "Delirium/Lit"
             float2 uv_MainTex;
             float2 uv2_LightMap;
             float4 color : COLOR;
+            float3 worldPos;
+            float3 worldNormal;
         };
+
+        half4 LightingSoftLit(SurfaceOutput s, half3 lightDir, half atten)
+        {
+            return half4(s.Albedo * SoftSun(dot(s.Normal, lightDir), atten, _LightColor0.rgb), 1);
+        }
 
         void surf (Input IN, inout SurfaceOutput o)
         {
@@ -47,7 +55,11 @@ Shader "Delirium/Lit"
                 o.Emission = c.rgb * baked * 0.85;
                 o.Albedo = c.rgb * 0.2;
             }
-            else o.Albedo = c.rgb;
+            else
+            {
+                o.Albedo = c.rgb;
+                o.Emission = SoftRim(normalize(IN.worldNormal), normalize(_WorldSpaceCameraPos - IN.worldPos), c.rgb) * 0.7; // (Look.cs)
+            }
             o.Alpha = 1;
         }
         ENDCG

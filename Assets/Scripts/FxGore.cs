@@ -199,6 +199,7 @@ public partial class Game
                 if (src.HasProperty("_EmissionColor")) gm.SetColor("_EmissionColor", src.GetColor("_EmissionColor"));
                 if (src.HasProperty("_EmissionMap")) gm.SetTexture("_EmissionMap", src.GetTexture("_EmissionMap"));
                 if (src.HasProperty("_EmissionBase")) gm.SetFloat("_EmissionBase", src.GetFloat("_EmissionBase"));
+                gm.SetFloat("_Sheen", src.HasProperty("_Sheen") ? src.GetFloat("_Sheen") : 0f);
                 gm.SetFloat("_OrigCull", src.HasProperty("_Cull") ? src.GetFloat("_Cull") : 2f);
                 goreMats[src] = gm;
             }

@@ -13,6 +13,7 @@ public partial class Game
     int fpsCap = 60;
     float fpsSmooth;
     RenderTexture view;          // the 3D view at renderScale
+    bool viewPost;               // (made for the soft look: brighter than white kept)
     Camera present;              // puts it on the screen
 
     // The view as a camera ray: a point on the screen (pixels) in the view's own pixels.
@@ -53,9 +54,7 @@ public partial class Game
         QualitySettings.vSyncCount = 0; // the cap, not the screen's refresh, sets the pace
         // a phone's quality level bends skins by 2 bones a vertex: your own characters' (Mixamo: 4) look broken
         QualitySettings.skinWeights = SkinWeights.Unlimited;
-        QualitySettings.shadowDistance = Mathf.Max(shadowDistance, 1f);
-        var sun = FindFirstObjectByType<Light>();
-        if (sun != null && sun.type == LightType.Directional) sun.shadows = shadowDistance > 0.5f ? LightShadows.Soft : LightShadows.None;
+        ShadowsApply(); // (Look.cs)
         View();
     }
 
@@ -65,7 +64,12 @@ public partial class Game
     void View()
     {
         if (cam == null) return;
-        if (renderScale > 0.99f)
+        // (the soft look is done to the view once it's drawn, so it's drawn into a texture at any scale: Look.cs)
+        bool post = PostOn;
+        if (cornerShade && post) cam.depthTextureMode |= DepthTextureMode.Depth;
+        else cam.depthTextureMode &= ~DepthTextureMode.Depth;
+        if (!post) FreeFinished();
+        if (renderScale > 0.99f && !post)
         {
             cam.targetTexture = null;
             if (present != null) present.enabled = false;
@@ -73,12 +77,15 @@ public partial class Game
             return;
         }
         int w = Mathf.Max(64, Mathf.RoundToInt(Screen.width * renderScale)), h = Mathf.Max(64, Mathf.RoundToInt(Screen.height * renderScale));
-        if (view == null || view.width != w || view.height != h)
+        int aa = post ? smoothEdges : Mathf.Max(1, QualitySettings.antiAliasing); // plain: the same smoothing the screen had
+        var format = post ? ViewFormat() : RenderTextureFormat.Default;
+        if (view == null || view.width != w || view.height != h || view.antiAliasing != aa || viewPost != post)
         {
             cam.targetTexture = null;
             if (view != null) { view.Release(); Destroy(view); }
-            view = new RenderTexture(w, h, 24, RenderTextureFormat.Default) { name = "View", filterMode = FilterMode.Bilinear };
-            view.antiAliasing = Mathf.Max(1, QualitySettings.antiAliasing); // the same smoothing the screen had
+            view = new RenderTexture(w, h, 24, format) { name = "View", filterMode = FilterMode.Bilinear };
+            view.antiAliasing = aa;
+            viewPost = post;
             view.Create();
         }
         cam.targetTexture = view;
@@ -100,16 +107,18 @@ public partial class Game
     {
         if (view == null || cam == null || cam.targetTexture != view || Event.current.type != EventType.Repaint) return;
         GUI.matrix = Matrix4x4.identity;
-        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), view, ScaleMode.StretchToFill, false);
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), viewPost && finished != null ? finished : view, ScaleMode.StretchToFill, false);
     }
 
     void SettingsUpdate()
     {
+        // the cap is what's picked in Settings, always
+        if (!vrOn && Application.targetFrameRate != fpsCap) Application.targetFrameRate = fpsCap;
         float dt = Time.unscaledDeltaTime;
         if (dt > 0f) fpsSmooth = fpsSmooth <= 0f ? 1f / dt : Mathf.Lerp(fpsSmooth, 1f / dt, 0.05f);
         if (uiZoomPending != uiZoom && Input.touchCount == 0 && !Input.GetMouseButton(0)) uiZoom = uiZoomPending;
         // a screen turned or resized: the view's texture follows
-        if (renderScale <= 0.99f && view != null && (Mathf.Abs(view.width - Screen.width * renderScale) > 2f || Mathf.Abs(view.height - Screen.height * renderScale) > 2f)) View();
+        if (view != null && (Mathf.Abs(view.width - Screen.width * renderScale) > 2f || Mathf.Abs(view.height - Screen.height * renderScale) > 2f)) View();
     }
 
     void FpsGui(float w)
@@ -120,6 +129,8 @@ public partial class Game
 
     void SettingsTab()
     {
+        LookTab(); // (Look.cs)
+
         Head("Picture");
         float s = Slide("Resolution", Mathf.Round(renderScale * 100f), 40f, 100f, "%") / 100f;
         if (Mathf.Abs(s - renderScale) > 0.004f) { renderScale = s; View(); SettingsSave(); }
@@ -138,7 +149,7 @@ public partial class Game
         int[] caps = { 30, 60, 120 };
         int pick = Grid(new[] { "30", "60", "120" }, 3, System.Array.IndexOf(caps, fpsCap));
         if (pick >= 0) { fpsCap = caps[pick]; SettingsApply(); SettingsSave(); }
-        Info("The most frames a second it draws. 120 only on a 120 Hz screen (an iPhone Pro); 30 keeps a phone cooler.");
+        Info("The most frames a second it draws. 120 only on a 120 Hz screen (an iPhone Pro). The game keeps to it whatever the phone's heat; only iOS itself can go below it (Low Power Mode, or a very hot phone).");
         bool f = Tick(showFps, "Show FPS");
         if (f != showFps) { showFps = f; SettingsSave(); }
 

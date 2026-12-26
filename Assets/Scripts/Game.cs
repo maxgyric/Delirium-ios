@@ -27,7 +27,11 @@ public partial class Game : MonoBehaviour
 
     void Awake()
     {
-        Application.targetFrameRate = 60;
+        // the cap picked in Settings, from the first frame on (nothing else ever changes it: the phone's heat did, Unity's
+        // own "adjust to the thermal state", now off in ProjectSettings)
+        fpsCap = PlayerPrefs.GetInt(kPrefCap, 60);
+        Application.targetFrameRate = fpsCap;
+        QualitySettings.vSyncCount = 0;
         Application.logMessageReceived += (text, stack, type) =>
         {
             if (type == LogType.Error || type == LogType.Exception) lastLog = text;
@@ -380,6 +384,8 @@ public partial class Game : MonoBehaviour
 
     Material Mat(Color c)
     {
+        var soft = Shader.Find("Delirium/Soft"); // (Look.cs)
+        if (soft != null) return new Material(soft) { color = c };
         var src = Resources.Load<Material>("DeliriumMat");
         var m = src != null ? new Material(src) : new Material(Shader.Find("Standard"));
         m.color = c;
@@ -388,9 +394,8 @@ public partial class Game : MonoBehaviour
 
     void BuildSandbox()
     {
-        matBody = Mat(new Color(0.93f, 0.55f, 0.2f));
-        matGround = Mat(new Color(0.42f, 0.45f, 0.48f));
-        matProp = Mat(new Color(0.7f, 0.7f, 0.72f));
+        LookLoad(); // (Look.cs)
+        LookMaterials();
         matFlash = Mat(new Color(1f, 0.75f, 0.2f));
 
         cam = Camera.main;
@@ -402,9 +407,6 @@ public partial class Game : MonoBehaviour
             c.AddComponent<AudioListener>();
         }
         cam.nearClipPlane = 0.05f;
-        cam.farClipPlane = 300f;
-        cam.clearFlags = CameraClearFlags.SolidColor;
-        cam.backgroundColor = new Color(0.62f, 0.74f, 0.86f);
         if (FindFirstObjectByType<Light>() == null)
         {
             var l = new GameObject("Sun").AddComponent<Light>();
@@ -412,20 +414,9 @@ public partial class Game : MonoBehaviour
             l.shadows = LightShadows.Soft;
             l.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
         }
-        // soft light from all round (sky above, a paler band at the horizon, the ground's bounce below), the sun's
-        // shadows not black: closer to Sketchfab's look than one sun and grey
-        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.78f, 0.84f, 0.95f);
-        RenderSettings.ambientEquatorColor = new Color(0.66f, 0.68f, 0.66f);
-        RenderSettings.ambientGroundColor = new Color(0.42f, 0.40f, 0.36f);
-        var sun = FindFirstObjectByType<Light>();
-        if (sun != null && sun.type == LightType.Directional)
-        {
-            sun.intensity = 1.05f;
-            sun.shadowStrength = 0.55f;
-        }
-
+        PostMake();
         BuildLevel();
+        SandboxLook(); // the sky, the light (Look.cs)
 
         // GTA IV's clips for Hero and the get-ups, from the game's folder (the exe's own, else the Playroom's copy)
         StartClips();
@@ -440,10 +431,17 @@ public partial class Game : MonoBehaviour
         Box("Ground", new Vector3(0f, -0.5f, 0f), new Vector3(80f, 1f, 80f), Quaternion.identity, matGround);
         for (int i = 0; i < 6; i++) // stairs up to a platform
             Box("Step" + i, new Vector3(7f + i * 0.35f, 0.1f + i * 0.2f, 0f), new Vector3(0.35f, 0.2f, 3f), Quaternion.identity, matProp);
-        Box("Platform", new Vector3(11.1f, 0.6f, 0f), new Vector3(4f, 1.2f, 3f), Quaternion.identity, matProp);
-        Box("Wall", new Vector3(0f, 1f, 7f), new Vector3(5f, 2f, 0.3f), Quaternion.identity, matProp);
-        Box("Ramp", new Vector3(-8f, 0.75f, 0f), new Vector3(6f, 0.3f, 3f), Quaternion.Euler(0f, 0f, -16f), matProp);
-        Box("Kerb", new Vector3(0f, 0.1f, -6f), new Vector3(8f, 0.2f, 0.4f), Quaternion.identity, matProp);
+        Box("Platform", new Vector3(11.1f, 0.6f, 0f), new Vector3(4f, 1.2f, 3f), Quaternion.identity, matWallD);
+        Box("Wall", new Vector3(0f, 1f, 7f), new Vector3(5f, 2f, 0.3f), Quaternion.identity, matWallA);
+        Box("Ramp", new Vector3(-8f, 0.75f, 0f), new Vector3(6f, 0.3f, 3f), Quaternion.Euler(0f, 0f, -16f), matWallB);
+        Box("Kerb", new Vector3(0f, 0.1f, -6f), new Vector3(8f, 0.2f, 0.4f), Quaternion.identity, matWallC);
+        // a low wall round the floor's edge
+        Box("Edge N", new Vector3(0f, 0.2f, 39.75f), new Vector3(80f, 0.4f, 0.5f), Quaternion.identity, matTrim);
+        Box("Edge S", new Vector3(0f, 0.2f, -39.75f), new Vector3(80f, 0.4f, 0.5f), Quaternion.identity, matTrim);
+        Box("Edge E", new Vector3(39.75f, 0.2f, 0f), new Vector3(0.5f, 0.4f, 79f), Quaternion.identity, matTrim);
+        Box("Edge W", new Vector3(-39.75f, 0.2f, 0f), new Vector3(0.5f, 0.4f, 79f), Quaternion.identity, matTrim);
+        // the land round it goes with the floor (Look.cs)
+        MakeLand(level[0].transform);
         Physics.SyncTransforms(); // the physics knows where they are before anything casts a ray at them
         DeliriumRagdolls.SandboxWholeLevel(level, 0f); // all of it to Delirium at once: the ragdolls' collision
     }

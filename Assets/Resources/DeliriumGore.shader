@@ -13,6 +13,7 @@ Shader "Delirium/Gore"
     Properties
     {
         _Color ("Color", Color) = (1,1,1,1)
+        _Sheen ("Shine", Range(0,1)) = 0
         _MainTex ("Albedo", 2D) = "white" {}
         _Cutoff ("Alpha cutoff", Range(0,1)) = 0
         _Toon ("Toon light", Float) = 0
@@ -32,6 +33,7 @@ Shader "Delirium/Gore"
         CGPROGRAM
         #pragma surface surf Gore vertex:vert addshadow fullforwardshadows
         #pragma target 3.5
+        #include "DeliriumSoft.cginc"
 
         sampler2D _MainTex, _EmissionMap;
         sampler3D _GoreVol;
@@ -41,6 +43,7 @@ Shader "Delirium/Gore"
         float4 _HoleA[40], _HoleB[40];      // each hole: its two ends (xyz) and its width there (w, radius)
         float4 _HoleWA[40], _HoleWB[40];    // each hole's tube in the world now: its ends (w: how near its line counts as through it)
         float _BloodDry;                    // how dry the blood on him is (0..1)
+        half _Sheen;
         float _HoleN, _Pale, _OrigCull, _Inside;  // _Inside: his skin (a closed mesh: every back face of it is inside him)
 
         struct Input
@@ -108,11 +111,12 @@ Shader "Delirium/Gore"
         {
             half3 N = normalize(s.Normal + s.Bump);
             half ndl = dot(N, lightDir);
-            half diff = _Toon > 0.5 ? lerp(_ShadowLevel, 1.0, smoothstep(-0.05, 0.2, ndl) * lerp(0.5, 1.0, atten)) : max(0, ndl) * atten;
+            half diff = _Toon > 0.5 ? lerp(_ShadowLevel, 1.0, smoothstep(-0.05, 0.2, ndl) * lerp(0.5, 1.0, atten)) : 0;
+            half3 sun = _Toon > 0.5 ? _LightColor0.rgb * diff : SoftSun(ndl, atten, _LightColor0.rgb);
             half3 h = normalize(lightDir + viewDir);
             half nh = max(0, dot(N, h));
             half spec = (pow(nh, 260.0) * 3.5 + pow(nh, 50.0) * 0.35) * s.Gloss * atten * step(0, ndl);
-            return half4(s.Albedo * _LightColor0.rgb * diff + _LightColor0.rgb * spec, 1);
+            return half4(s.Albedo * sun + _LightColor0.rgb * (spec + SoftShine(N, lightDir, viewDir, atten, s.Specular)), 1);
         }
 
         void surf (Input IN, inout GoreOut o)
@@ -162,7 +166,7 @@ Shader "Delirium/Gore"
             red = lerp(red, half3(0.045, 0.0075, 0.0035) * (0.8 + 0.5 * grain), _BloodDry);
             c.rgb = lerp(c.rgb, red, m * lerp(0.93, 0.985, saturate(deep * 2.0)));
             o.Gloss = m * (0.45 + 0.55 * deep) * (1.0 - 0.8 * _BloodDry);
-            o.Specular = 0.5;
+            o.Specular = _Sheen * (1 - m); // (his own skin's shine: a mannequin's)
             // its surface: rounded up from its edge, lumpy (Mikkelsen's: from how its height changes on the screen)
             float3 wn = normalize(IN.worldNormal);
             float hgt = (sqrt(saturate((blood - edge) * 3.5) + 0.002) + grain * 0.12) * 0.0042 * m;
@@ -200,13 +204,15 @@ Shader "Delirium/Gore"
                 half3 meat = Meat(p) * lerp(0.3, 1.0, near);
                 o.Albedo = meat * 0.25;
                 o.Gloss = 0;
+                o.Specular = 0;
                 o.Bump = 0;
                 o.Emission = meat * 0.55 + smoothstep(0.75, 0.95, Noise(p * 140.0)) * half3(0.25, 0.08, 0.07);
             }
             else
             {
                 o.Albedo = c.rgb;
-                o.Emission = tex2D(_EmissionMap, IN.uv_MainTex).rgb * _EmissionColor.rgb * lerp(fixed3(1, 1, 1), c.rgb, _EmissionBase) * (1 - m) + sky;
+                o.Emission = tex2D(_EmissionMap, IN.uv_MainTex).rgb * _EmissionColor.rgb * lerp(fixed3(1, 1, 1), c.rgb, _EmissionBase) * (1 - m) + sky
+                    + (_Toon > 0.5 ? 0 : SoftRim(wn, vd, c.rgb) * 0.8 * (1 - m));
             }
             o.Alpha = 1;
         }

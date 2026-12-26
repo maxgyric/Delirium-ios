@@ -1218,3 +1218,22 @@ files (default.xex, the three exported files, the archives) are picked by the la
   the nearest, the floor's noise anchored to the floor (_Off, quads all turned one way). A new one starts from nothing;
   one goes only when it's deep under another. Dryness and rings blend over the same field. When a pool's object is reused,
   those round it are redrawn (or a hole is left where it was). Checked frame by frame (outline shift per frame), not by stills.
+
+## The soft look, and the frame cap (26 Dec 2026)
+- **The cap dropping when the phone got hot was Unity's own setting**: ProjectSettings `adjustIOSFPSUsingThermalState: 1`
+  (30 at "serious", 15 at "critical"). Off now, and the two numbers are 120 in case something reads them. SettingsUpdate
+  also puts `targetFrameRate` back to what's picked whenever it differs (not in VR). iOS itself can still go lower
+  (Low Power Mode, a very hot phone): nothing in the app decides that.
+- **Look.cs** (Settings > Look): a painted sky with a sun and slow clouds, three hours (day, golden evening, pink dusk),
+  sky/side/ground light to match, haze, a land round the floor (meadow, hills, trees, stones: 3 meshes, no colliders),
+  tiles and painted blocks, sharper soft shadows. Off = the plain sky and light.
+- Shaders in Resources: DeliriumSoft (everything the sandbox is made of), DeliriumSoft.cginc (the light, shared with
+  DeliriumLit and DeliriumGore through the global `_SoftLook`), DeliriumSoftSky, DeliriumPost.
+- **The post chain** (glow, corner shade, colours, vignette) runs in OnPostRender on the `view` texture and writes
+  `finished`; DrawView draws that. No OnRenderImage: it once hid the IMGUI buttons on the iPhone. Not in VR, not on Quest.
+- Corner shade at half size: a half-size pixel's middle falls exactly between two of the depth's, and rounding picks now
+  one, now the other: a grey line across the screen. `_Lens.zw` moves it onto a pixel's middle.
+- Fog: the scene has none, so automatic stripping would drop it; GraphicsSettings keeps linear only.
+- A map with its own .env starts from PlainLook; one without gets the soft sky and light, no haze.
+- Checked: the shaders themselves (HLSL -> SPIR-V -> WebGL) on a copy of the level, a 360-frame turn round it at the
+  three hours; Look.cs and the Fx files compiled against stubs. Not run in Unity here: CI's log is the first compile.

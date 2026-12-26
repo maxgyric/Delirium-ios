@@ -8,13 +8,7 @@ using UnityEngine;
 
 public partial class Game
 {
-    // the sandbox's own, kept the first time a map changes them
-    bool lookSaved;
-    CameraClearFlags lookClear;
-    Color lookBack, lookSunColor, lookAmbSky, lookAmbEq, lookAmbGround;
-    float lookSunIntensity, lookFar;
-    Quaternion lookSunRot;
-    UnityEngine.Rendering.AmbientMode lookAmbMode;
+    string lookEnv; // the loaded map's .env (null: it has none, or there's no map)
     Material skyMat;
     Texture2D skyTex;
 
@@ -36,34 +30,17 @@ public partial class Game
 
     void MapLook(string env)
     {
-        var sun = FindFirstObjectByType<Light>();
-        if (!lookSaved)
-        {
-            lookSaved = true;
-            lookClear = cam.clearFlags;
-            lookBack = cam.backgroundColor;
-            lookFar = cam.farClipPlane;
-            lookAmbMode = RenderSettings.ambientMode;
-            lookAmbSky = RenderSettings.ambientSkyColor;
-            lookAmbEq = RenderSettings.ambientEquatorColor;
-            lookAmbGround = RenderSettings.ambientGroundColor;
-            if (sun != null) { lookSunColor = sun.color; lookSunIntensity = sun.intensity; lookSunRot = sun.transform.rotation; }
-        }
-        // the sandbox's own first (whatever this map has, it starts from there)
+        lookEnv = env != null && File.Exists(env) ? env : null;
+        var sun = SunLight();
         if (skyCam != null) skyCam.enabled = false;
         cam.cullingMask = ~(1 << PreviewLayer);
-        cam.clearFlags = lookClear;
-        cam.backgroundColor = lookBack;
-        cam.farClipPlane = lookFar;
-        RenderSettings.fog = false;
         RenderSettings.skybox = null;
-        RenderSettings.ambientMode = lookAmbMode;
-        RenderSettings.ambientSkyColor = lookAmbSky;
-        RenderSettings.ambientEquatorColor = lookAmbEq;
-        RenderSettings.ambientGroundColor = lookAmbGround;
-        if (sun != null) { sun.color = lookSunColor; sun.intensity = lookSunIntensity; sun.transform.rotation = lookSunRot; }
         if (skyTex != null) { Destroy(skyTex); skyTex = null; }
-        if (env == null || !File.Exists(env)) return;
+        // the sandbox's own sky and light (Look.cs); a map with its own starts from the plain ones
+        SandboxLook();
+        if (lookEnv == null) return;
+        PlainLook();
+        float lookFar = cam.farClipPlane;
 
         float k = mapRoot != null ? mapRoot.transform.localScale.x : 1f; // the map's size (x2 / ÷2)
         cam.farClipPlane = Mathf.Max(lookFar, 1500f * k);
