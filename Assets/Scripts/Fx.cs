@@ -392,6 +392,8 @@ public partial class Game
             }
             if (g == null) return null;
         }
+        if (fxMarkInfo.TryGetValue(g, out var was) && was.Pool)
+            foreach (var o in pools) if (o != was && PoolsMeet(o, was)) o.Grew = true; // (those round it: it's gone)
         fxMarkInfo[g] = new MarkInfo { Normal = normal, Size = size, Pool = mat == fx.Pool, Hole = mat == fx.Hole };
         var mr = g.GetComponent<MeshRenderer>();
         mr.sharedMaterial = mat;

@@ -33,7 +33,7 @@ float3 BloodLit(float3 n, float3 v, float thick, float dry, float back, float mi
     o += BloodSky(r) * float3(1, .66, .60) * f * gloss * mirror * lerp(.18, .95, smoothstep(.15, .95, r.y));
     float3 h = normalize(l + v);
     float nh = saturate(dot(n, h));
-    o += sun * (pow(nh, 420) * 5. + pow(nh, 60) * .22) * gloss * gloss * step(0, dot(n, l));
+    o += sun * (pow(nh, 420) * 5. + pow(nh, 70) * .07) * gloss * gloss * step(0, dot(n, l));
     return o;
 }
 #endif

@@ -16,13 +16,23 @@ public partial class Game
         public int Cell;                // which of the atlas' marks
         public Vector2 Quad;
         public Vector4 Ring;            // the last drop into it (its shader's _Ring)
-        public bool Grew, Taken;        // (Taken: run into another pool, going)
+        public bool Grew, Wet;          // (Wet: blood fell in it: not drying now)
+        public Vector4 Off;             // (a pool) where on the floor its middle is
+        public int Id;                  // (a pool) its number: made one after another
+        public GameObject G;
+        public bool Near;               // (working: it or one beside it changed)
     }
     readonly Dictionary<GameObject, MarkInfo> fxMarkInfo = new Dictionary<GameObject, MarkInfo>();
-    const float kPoolMax = 1.7f, kPoolQuad = 1.5f; // (its quad: room for its uneven edge)
+    const float kPoolMax = 1.7f;
     static readonly int kIdKind = Shader.PropertyToID("_Kind"), kIdCell = Shader.PropertyToID("_Cell"), kIdRadius = Shader.PropertyToID("_Radius"),
         kIdLen = Shader.PropertyToID("_Len"), kIdAge0 = Shader.PropertyToID("_Age0"), kIdDry = Shader.PropertyToID("_Dry"), kIdSeed = Shader.PropertyToID("_Seed"),
-        kIdQuad = Shader.PropertyToID("_Quad"), kIdRing = Shader.PropertyToID("_Ring"), kIdMode = Shader.PropertyToID("_Mode"), kIdNoise = Shader.PropertyToID("_Noise");
+        kIdQuad = Shader.PropertyToID("_Quad"), kIdRing = Shader.PropertyToID("_Ring"), kIdMode = Shader.PropertyToID("_Mode"), kIdNoise = Shader.PropertyToID("_Noise"),
+        kIdLobe = Shader.PropertyToID("_Lobe"), kIdOff = Shader.PropertyToID("_Off"), kIdLobeAge = Shader.PropertyToID("_LobeAge"),
+        kIdLobes = Shader.PropertyToID("_Lobes"), kIdOwn = Shader.PropertyToID("_Own");
+    const int kLobes = 16; // (as many as its shader takes)
+    readonly Vector4[] lobeProps = new Vector4[kLobes], lobeAges = new Vector4[kLobes], ringProps = new Vector4[4];
+    readonly List<MarkInfo> pools = new List<MarkInfo>(), beside = new List<MarkInfo>();
+    int poolIds;
     MaterialPropertyBlock markBlock;
 
     // ------------------------------------------------------------------ materials
@@ -57,10 +67,8 @@ public partial class Game
         markBlock.SetFloat(kIdCell, mi.Cell);
         markBlock.SetFloat(kIdSeed, mi.Seed);
         markBlock.SetFloat(kIdAge0, mi.Made);
-        markBlock.SetFloat(kIdDry, mi.Pool ? 60f + 160f * mi.Size : 45f);
-        markBlock.SetFloat(kIdRadius, mi.Shown * 0.45f);
+        markBlock.SetFloat(kIdDry, mi.Pool ? 170f : 45f);
         markBlock.SetVector(kIdQuad, mi.Quad);
-        markBlock.SetVector(kIdRing, mi.Ring);
         g.GetComponent<MeshRenderer>().SetPropertyBlock(markBlock);
     }
 
@@ -70,10 +78,87 @@ public partial class Game
         mi.Seed = Random.value * 7f;
         mi.Made = Time.time;
         mi.Ring = new Vector4(0f, 0f, -100f, 0f);
-        mi.Shown = mi.Pool ? mi.Size * 0.4f : mi.Size;
-        mi.Quad = Vector2.one * (mi.Pool ? mi.Shown * kPoolQuad : mi.Size);
-        if (mi.Pool) g.transform.localScale *= mi.Quad.x / mi.Size;
+        mi.Quad = Vector2.one * mi.Size;
+        if (mi.Pool)
+        {
+            // its quad turned the same way for every pool on this floor, so the floor's unevenness is one for all of them
+            Vector3 n = mi.Normal;
+            var tr = g.transform;
+            tr.rotation = Quaternion.LookRotation(n, Mathf.Abs(n.y) > 0.9f ? Vector3.forward : Vector3.up);
+            // (its noise comes round every 2 m)
+            mi.Off = new Vector4(Mathf.Repeat(Vector3.Dot(tr.position, tr.right), 2f), Mathf.Repeat(Vector3.Dot(tr.position, tr.up), 2f), 0f, 0f);
+            mi.Id = ++poolIds;
+            mi.G = g;
+            mi.Shown = 0.004f; // (it comes up from nothing)
+            mi.Grew = true;
+            PoolProps(mi);
+            return;
+        }
         BloodProps(g, mi);
+    }
+
+    // a pool as it is now: its quad big enough for its part, and in its shader all the pools round it (they're one surface)
+    void PoolProps(MarkInfo mi)
+    {
+        var tr = mi.G.transform;
+        float quad = 2f * (mi.Shown * 0.45f * 1.75f + 0.045f);
+        tr.localScale *= quad / Mathf.Max(mi.Quad.x, 1e-4f);
+        mi.Quad = Vector2.one * quad;
+        Vector3 x = tr.right, y = tr.up, at = tr.position;
+        beside.Clear();
+        beside.Add(mi);
+        foreach (var o in pools)
+            if (o != mi && PoolsMeet(mi, o)) beside.Add(o);
+        // too many: the nearest
+        while (beside.Count > kLobes)
+        {
+            int far = 1;
+            float most = -1f;
+            for (int i = 1; i < beside.Count; i++)
+            {
+                float d = (beside[i].G.transform.position - at).magnitude - beside[i].Shown * 0.45f;
+                if (d > most) { most = d; far = i; }
+            }
+            beside.RemoveAt(far);
+        }
+        beside.Sort((p, q) => p.Id.CompareTo(q.Id)); // (the same order for all of them: the same surface)
+        for (int i = 0; i < 4; i++) ringProps[i] = new Vector4(0f, 0f, -100f, 0f);
+        int own = 0;
+        for (int i = 0; i < kLobes; i++)
+        {
+            if (i >= beside.Count) { lobeProps[i] = lobeAges[i] = Vector4.zero; continue; }
+            var o = beside[i];
+            if (o == mi) own = i;
+            Vector3 to = o.G.transform.position - at;
+            float ox = Vector3.Dot(to, x), oy = Vector3.Dot(to, y);
+            lobeProps[i] = new Vector4(ox, oy, o.Shown * 0.45f, o.Id % 64);
+            lobeAges[i] = new Vector4(o.Made, 0f, 0f, 0f);
+            // its last ring, if it's among the four newest
+            int old = 0;
+            for (int k = 1; k < 4; k++) if (ringProps[k].z < ringProps[old].z) old = k;
+            if (o.Ring.z > ringProps[old].z) ringProps[old] = new Vector4(o.Ring.x + ox, o.Ring.y + oy, o.Ring.z, o.Ring.w);
+        }
+        if (markBlock == null) markBlock = new MaterialPropertyBlock();
+        markBlock.Clear();
+        markBlock.SetVector(kIdQuad, mi.Quad);
+        markBlock.SetVector(kIdOff, mi.Off);
+        markBlock.SetFloat(kIdSeed, 1.3f);
+        markBlock.SetFloat(kIdDry, 170f);
+        markBlock.SetVectorArray(kIdLobe, lobeProps);
+        markBlock.SetVectorArray(kIdLobeAge, lobeAges);
+        markBlock.SetVectorArray(kIdRing, ringProps);
+        markBlock.SetFloat(kIdLobes, beside.Count);
+        markBlock.SetFloat(kIdOwn, own);
+        mi.G.GetComponent<MeshRenderer>().SetPropertyBlock(markBlock);
+    }
+
+    // near enough, on the same floor, to change each other's edges
+    static bool PoolsMeet(MarkInfo a, MarkInfo b)
+    {
+        if (a.G == null || b.G == null || Vector3.Dot(a.Normal, b.Normal) < 0.98f) return false;
+        Vector3 to = b.G.transform.position - a.G.transform.position;
+        float r = (a.Shown + b.Shown) * 0.45f * 1.6f + 0.13f;
+        return to.sqrMagnitude < r * r && Mathf.Abs(Vector3.Dot(to, a.Normal)) < 0.03f && a.G.transform.parent == b.G.transform.parent;
     }
 
     // a mark of the atlas' (its rows of 4: straight drops, slanted ones, spatters 2 + 2 slanted, a spurt, a cast-off, a
@@ -124,32 +209,38 @@ public partial class Game
         // blood near it already, lying the same way: a pool takes it in; two drops in one place start one
         GameObject best = null, drip = null;
         MarkInfo bestInfo = null;
-        float bestD = float.MaxValue;
+        Vector2 bestAt = default;
+        float bestD = 0.03f;
         foreach (var kv in fxMarkInfo)
         {
             var g = kv.Key;
             var mi = kv.Value;
-            if (g == null || mi.Hole || mi.Taken || !g.activeInHierarchy || Vector3.Dot(mi.Normal, normal) < 0.85f) continue;
-            Vector3 to = g.transform.position - at;
+            if (g == null || mi.Hole || !g.activeInHierarchy || Vector3.Dot(mi.Normal, normal) < 0.85f) continue;
+            Vector3 to = at - g.transform.position;
             if (Mathf.Abs(Vector3.Dot(to, normal)) > 0.05f) continue;
-            float d = Vector3.ProjectOnPlane(to, normal).magnitude;
-            if (mi.Pool) { if (d < mi.Size * 0.42f + 0.03f && d < bestD) { bestD = d; best = g; bestInfo = mi; } }
-            else if (floor && mi.Cell < 8 && d < mi.Size * 0.4f) drip = g;
+            if (mi.Pool)
+            {
+                var tr = g.transform;
+                var p = new Vector2(Vector3.Dot(to, tr.right), Vector3.Dot(to, tr.up));
+                float d = p.magnitude - mi.Shown * 0.45f;
+                if (d < bestD) { bestD = d; best = g; bestInfo = mi; bestAt = p; }
+            }
+            else if (floor && mi.Cell < 8 && Vector3.ProjectOnPlane(to, normal).magnitude < mi.Size * 0.4f) drip = g;
         }
         float speed = vel.magnitude;
         if (best != null)
         {
-            // a drop's worth of area (about a 5 cm disc), more slowly the bigger it is; its rings
-            float add = 0.0028f * big / (1f + bestInfo.Size * bestInfo.Size * 1.5f);
-            bestInfo.Size = Mathf.Min(kPoolMax, Mathf.Sqrt(bestInfo.Size * bestInfo.Size + add));
-            var tr = best.transform;
-            if (bestInfo.Size < 0.2f) tr.position = Vector3.Lerp(tr.position, at + normal * 0.006f, 0.05f);
-            Vector3 l = at - tr.position;
-            bestInfo.Ring = new Vector4(Vector3.Dot(l, tr.right), Vector3.Dot(l, tr.up), Time.time, Mathf.Clamp(speed * 0.3f, 0.25f, 1f));
-            bestInfo.Made = Mathf.Max(bestInfo.Made, Time.time - 8f); // (wet again)
-            bestInfo.Grew = true;
+            // a drop's worth of area (about a 5 cm disc), more slowly the bigger the pool is
+            float all = bestInfo.Size, add = 0.0028f * big / (1f + all * all * 1.5f);
+            // at its edge now and then a new one, beside it and one with it: so it spreads the way the blood falls
+            if (floor && bestD > -0.012f && bestInfo.Shown > 0.13f && Random.value < 0.35f)
+                FxMark(fx.Pool, at, normal, Mathf.Sqrt(add) * 1.2f, Color.white, on);
+            else if (all < kPoolMax) bestInfo.Size = Mathf.Sqrt(all * all + add);
+            // its rings
+            bestInfo.Ring = new Vector4(bestAt.x, bestAt.y, Time.time, Mathf.Clamp(speed * 0.3f, 0.25f, 1f));
+            bestInfo.Wet = bestInfo.Grew = true;
             if (!floor && Random.value < 0.25f) FxRun(at, normal, on, 0.011f + 0.007f * Random.value, 0.15f + 0.3f * Random.value);
-            if (floor && speed > 2.5f && bestInfo.Shown > 0.12f) DropSplash(at, normal, vel, 0.11f + 0.05f * big);
+            if (floor && speed > 2.5f && bestInfo.Size > 0.12f) DropSplash(at, normal, vel, 0.11f + 0.05f * big);
             return;
         }
         if (pool || drip != null)
@@ -181,54 +272,51 @@ public partial class Game
             Emit(fx.Micro, P(at + normal * 0.006f, on + normal * Random.Range(0.5f, 1.3f) + Rnd(0.55f), Random.Range(0.004f, 0.009f), Random.Range(0.12f, 0.24f), kBlood));
     }
 
-    // (each frame) the pools creep out to what they've taken in
+    // (each frame) the pools creep out to what they've taken in; nothing of them ever moves or jumps, it only grows
     void PoolsUpdate()
     {
-        float k = 1f - Mathf.Exp(-Time.deltaTime * 1.6f);
+        float dt = Time.deltaTime, k = 1f - Mathf.Exp(-dt * 1.4f);
+        bool any = false;
+        pools.Clear();
         foreach (var kv in fxMarkInfo)
         {
             var mi = kv.Value;
             if (!mi.Pool || kv.Key == null) continue;
-            bool grow = mi.Size - mi.Shown > 0.0015f;
-            if (!grow && !mi.Grew && !mi.Taken) continue;
-            if (mi.Taken)
+            pools.Add(mi);
+            mi.Near = mi.Grew || mi.Wet;
+            if (!mi.Near) continue;
+            any = true;
+            mi.Grew = mi.Size - mi.Shown > 0.001f;
+            if (mi.Grew) mi.Shown += (mi.Size - mi.Shown) * k;
+            // (wet again, not all at once)
+            if (mi.Wet)
             {
-                // gone into the one beside it, once that has come over it
-                mi.Shown = Mathf.Max(0.001f, mi.Shown - Time.deltaTime * 0.12f);
-                if (mi.Shown < 0.01f) { poolGone = kv.Key; continue; }
+                mi.Made = Mathf.MoveTowards(mi.Made, Time.time - 2f, dt * 30f);
+                if (Time.time - mi.Made < 4f) mi.Wet = false;
             }
-            else if (mi.Grew && poolJoin == null) poolJoin = kv.Key;
-            mi.Grew = false;
-            if (grow && !mi.Taken) mi.Shown += (mi.Size - mi.Shown) * k;
-            float quad = mi.Shown * kPoolQuad;
-            kv.Key.transform.localScale *= quad / Mathf.Max(mi.Quad.x, 1e-4f);
-            mi.Quad = Vector2.one * quad;
-            BloodProps(kv.Key, mi);
         }
-        if (poolGone != null) { fxMarks.Remove(poolGone); fxMarkInfo.Remove(poolGone); Destroy(poolGone); poolGone = null; }
-        if (poolJoin != null) { PoolJoin(poolJoin); poolJoin = null; }
-    }
-    GameObject poolGone, poolJoin;
-
-    // a pool that has grown: another its edge has reached runs together with it (the bigger keeps both)
-    void PoolJoin(GameObject g)
-    {
-        if (!fxMarkInfo.TryGetValue(g, out var a) || a.Taken) return;
-        foreach (var kv in fxMarkInfo)
+        if (!any) return;
+        MarkInfo under = null, over = null;
+        foreach (var a in pools)
         {
-            var b = kv.Value;
-            if (b == a || !b.Pool || b.Taken || kv.Key == null || Vector3.Dot(a.Normal, b.Normal) < 0.9f) continue;
-            Vector3 to = kv.Key.transform.position - g.transform.position;
-            if (Mathf.Abs(Vector3.Dot(to, a.Normal)) > 0.04f || to.magnitude > (a.Size + b.Size) * 0.47f) continue;
-            bool mine = a.Size >= b.Size;
-            MarkInfo big = mine ? a : b, small = mine ? b : a;
-            GameObject bigGo = mine ? g : kv.Key;
-            float all = big.Size * big.Size + small.Size * small.Size;
-            // over toward the other, by its share
-            bigGo.transform.position += (mine ? to : -to) * (small.Size * small.Size / all);
-            big.Size = Mathf.Min(kPoolMax, Mathf.Sqrt(all) * 1.04f);
-            big.Grew = small.Taken = true;
-            return;
+            bool now = a.Near;
+            foreach (var b in pools)
+            {
+                if (b == a || !b.Near || !PoolsMeet(a, b)) continue;
+                now = true;
+                // one wholly under another, deep in it: nothing of it shows any more
+                float d = (a.G.transform.position - b.G.transform.position).magnitude;
+                if (under == null && d + a.Shown * 0.45f * 1.6f + 0.07f < b.Shown * 0.45f * 0.6f) { under = a; over = b; }
+            }
+            if (now) PoolProps(a);
+        }
+        if (under != null)
+        {
+            over.Size = Mathf.Min(kPoolMax, Mathf.Sqrt(over.Size * over.Size + under.Size * under.Size));
+            over.Grew = true;
+            fxMarks.Remove(under.G);
+            fxMarkInfo.Remove(under.G);
+            Destroy(under.G);
         }
     }
 

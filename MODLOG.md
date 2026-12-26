@@ -1212,3 +1212,9 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - Textures are data: Assets/Editor/BloodTextures.cs imports Resources/Blood/ linear.
 - Checked: C# against Unity stubs; every blood shader (the gore one wrapped) compiled with glslang and drawn in WebGL2 with
   the real files. Not yet run in Unity.
+- Pools jumped when an artery poured on them (the user saw it; the preview had been checked by stills only): two that met
+  were made one by moving the bigger and changing its outline. Now nothing merges: pools near each other each draw the
+  same field (all of them flowed together with a smooth max, in the order of their numbers, up to 16), each only where it's
+  the nearest, the floor's noise anchored to the floor (_Off, quads all turned one way). A new one starts from nothing;
+  one goes only when it's deep under another. Dryness and rings blend over the same field. When a pool's object is reused,
+  those round it are redrawn (or a hole is left where it was). Checked frame by frame (outline shift per frame), not by stills.

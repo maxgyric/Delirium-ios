@@ -1,7 +1,10 @@
 // Blood that lies (Fx.cs, FxPools.cs): on a quad on a wall or a floor. _Kind:
 //   0 a mark of the atlas (BloodMarks.png, cell _Cell): a drop, a slanted one, a spatter, a splat...
-//   1 a pool, _Radius m: its edge creeps out over the floor unevenly (held here, let go there), rounded up at the rim,
-//     flat and mirroring inside; a drop falling in rings it (_Ring: where, m; when)
+//   1 a pool. Pools near each other are one surface: each draws the same field, all of them flowed together (_Lobe:
+//     where each is from this one's middle, its radius, m, its number; _LobeAge: when it was last wet), but only where
+//     it's the nearest itself. So nothing ever joins or jumps: as they grow a neck comes between them by itself. How
+//     the floor holds an edge here and lets it go there belongs to the floor (_Off: where on it this pool's middle
+//     is). Rounded up at the rim, flat and mirroring inside; drops falling in ring it (_Ring: where, m; when; how hard)
 //   2 a run down a wall, _Radius its width, _Len how far it's come (m): it wanders, a fat drop at its head, thin
 //     behind it where it's drained
 // _Age0: when it was made (_BloodNow's time), _Dry: seconds till it's dry. It dries from its thin edges in.
@@ -29,8 +32,13 @@ Shader "Hidden/Delirium/BloodMark"
             #include "DeliriumBlood.cginc"
             sampler2D _MainTex, _Noise;
             float _Kind, _Cell, _Radius, _Len, _Age0, _Dry, _Seed;
+            #define LOBES 16
+            float4 _Lobe[LOBES];    // x, y, radius (m), its number; in the order of their numbers
+            float4 _LobeAge[LOBES]; // x: when it was last wet
+            float _Lobes, _Own;     // how many; which is this pool itself
+            float4 _Off;
+            float4 _Ring[4];        // x, y (m, from its middle), when, how hard
             float4 _Quad;  // the quad's size, m
-            float4 _Ring;  // x, y (m, from its middle), when, how hard
             struct appdata { float4 v : POSITION; float2 uv : TEXCOORD0; };
             struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 w : TEXCOORD1; float3 T : TEXCOORD2; float3 B : TEXCOORD3; float3 N : TEXCOORD4; UNITY_FOG_COORDS(5) };
             v2f vert(appdata i)
@@ -48,15 +56,31 @@ Shader "Hidden/Delirium/BloodMark"
 
             float2 Seed2() { return frac(_Seed * float2(1.37, 2.91)); }
 
-            // how far inside a pool's edge (m)
-            float Pool(float2 p)
+            // how far inside the pools' common edge (m), which way that grows, when it was last wet there; not this pool's
+            // to draw: -9. hold: what the floor does to an edge there
+            float Pool(float2 p, float2 hold, out float2 grad, out float wet)
             {
-                float r = length(p);
-                float a = tex2Dlod(_Noise, float4(p * .5 + Seed2(), 0, 0)).r, b = tex2Dlod(_Noise, float4(p * 1.5 + Seed2().yx, 0, 0)).r;
-                float2 way = p / max(r, 1e-4) * .11;            // (a small one isn't round either)
-                float c = tex2Dlod(_Noise, float4(way + Seed2().yx * 1.7, 0, 0)).r;
-                float e = _Radius * (1 + (a - .5) * .8 + (c - .5) * .55) + (b - .5) * min(.075, _Radius * .4);
-                return e - r;
+                float d = -9, own = -9, other = -9;
+                grad = 0; wet = 0;
+                for (int k = 0; k < LOBES; k++)
+                {
+                    if (k >= (int)(_Lobes + .5)) break;
+                    float4 l = _Lobe[k];
+                    float2 q = p - l.xy;
+                    float r = length(q);
+                    float2 w = q / max(r, 1e-4);
+                    // (not round either: each its own way)
+                    float un = sin(w.x * 2.3 + w.y * 1.1 + l.w * 1.9) * .5 + sin(w.y * 3.1 - w.x * 1.7 + l.w * 3.3) * .35;
+                    float e = l.z * (1 + hold.x * .8 + un * .16) + hold.y * min(.075, l.z * .4) - r;
+                    if (k == (int)(_Own + .5)) own = e; else other = max(other, e);
+                    // flowed into the ones before
+                    float j = .0005 + min(.06, l.z * 1.1);
+                    float t = saturate(.5 + .5 * (e - d) / j);
+                    d = lerp(d, e, t) + j * t * (1 - t);
+                    grad = lerp(grad, -w, t);
+                    wet = lerp(wet, _LobeAge[k].x, t);
+                }
+                return own >= other ? d : -9;
             }
 
             float4 frag(v2f i) : SV_Target
@@ -79,18 +103,24 @@ Shader "Hidden/Delirium/BloodMark"
                 }
                 else if (_Kind < 1.5)
                 {
-                    d = Pool(p);
+                    float2 fp = p + _Off.xy;
+                    float2 hold = float2(tex2Dlod(_Noise, float4(fp * .5, 0, 0)).r, tex2Dlod(_Noise, float4(fp * 1.5 + .31, 0, 0)).r) - .5;
+                    float2 gr;
+                    float wet;
+                    d = Pool(p, hold, gr, wet);
                     clip(d + w);
-                    const float e = .004;
-                    float2 gr = float2(Pool(p + float2(e, 0)) - Pool(p - float2(e, 0)), Pool(p + float2(0, e)) - Pool(p - float2(0, e))) / (2 * e);
-                    float rim = min(.011, _Radius * .5), k = saturate(1 - d / rim);
+                    age = max(0, _BloodNow - wet);
+                    float k = saturate(1 - d / .010);
                     slope = -gr * k * k * 1.1;
-                    h = sqrt(saturate(1 - k * k)) * saturate(.6 + _Radius * 5);
-                    // a drop in it: rings
-                    float2 q = p - _Ring.xy;
-                    float ql = length(q) + 1e-5, ta = _BloodNow - _Ring.z, front = ta * .42;
-                    float ring = _Ring.w * exp(-ta * 3.2) * exp(-abs(ql - front) * 48) * step(0, ta);
-                    slope += q / ql * sin((ql - front) * 130) * ring * .4 * saturate(d / .01);
+                    h = sqrt(saturate(1 - k * k)) * saturate(.62 + d * 9);
+                    // drops in it: rings
+                    for (int c = 0; c < 4; c++)
+                    {
+                        float2 q = p - _Ring[c].xy;
+                        float ql = length(q) + 1e-5, ta = _BloodNow - _Ring[c].z, front = ta * .42;
+                        float ring = _Ring[c].w * exp(-max(ta, 0) * 3.2) * exp(-abs(ql - front) * 48) * step(0, ta);
+                        slope += q / ql * sin((ql - front) * 130) * ring * .4 * saturate(d / .01);
+                    }
                 }
                 else
                 {
