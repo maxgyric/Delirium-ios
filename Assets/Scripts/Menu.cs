@@ -58,6 +58,7 @@ public partial class Game
     void SetSpeed(float s)
     {
         speed = s;
+        holdUntil = -1f; // (a held hit: FxFeel.cs)
         Time.timeScale = paused ? 0f : speed;
     }
 
@@ -90,6 +91,9 @@ public partial class Game
         if (nm.State(m.Body.transform).Ragdolled) nm.GetUp(m.Body.transform, 0.001f);
         m.Body.Stand(at, yaw);
         GoreClear(m); // (whole again: FxGore.cs)
+        wounds.RemoveAll(w => w.M == m); // (and it stops bleeding)
+        fallTrack.Remove(m);
+        trails.Remove(m);
         m.Health = 200f;
         m.Down = m.FireLeft = 0f;
         m.Killed = m.Rising = m.Broken = m.Cut = m.Limp = m.VelSet = false;

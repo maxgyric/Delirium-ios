@@ -1,4 +1,4 @@
-// The blood's textures (Resources/Blood) are data, not colours: linear, their alpha as it is.
+// The blood's and the dust's textures (Resources/Blood, Resources/Fx) are data, not colours: linear, their alpha as it is.
 using UnityEditor;
 using UnityEngine;
 
@@ -6,7 +6,7 @@ class BloodTextures : AssetPostprocessor
 {
     void OnPreprocessTexture()
     {
-        if (!assetPath.Contains("Resources/Blood/")) return;
+        if (!assetPath.Contains("Resources/Blood/") && !assetPath.Contains("Resources/Fx/")) return;
         var t = (TextureImporter)assetImporter;
         t.sRGBTexture = false;
         t.alphaIsTransparency = false;

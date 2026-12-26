@@ -255,7 +255,7 @@ public partial class Game
         float far = Vector3.Distance(cam.transform.position, at);
         float v = volume * loud / (1f + far * 0.09f);
         if (v < 0.01f) return;
-        PlayNode(n, v, Time.timeScale < 0.99f ? Mathf.Lerp(0.55f, 1f, Time.timeScale) : 1f);
+        PlayNode(n, v, SoundSpeed < 0.99f ? Mathf.Lerp(0.55f, 1f, SoundSpeed) : 1f);
     }
 
     // A loop's one wave (a node down to its first or a random wave): what an engine loop is
@@ -337,7 +337,7 @@ public partial class Game
         float high = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((r - 0.3f) / 0.5f));
         float on = Mathf.Lerp(0.55f, 1f, thr);
         float off = (1f - thr) * Mathf.Clamp01((r - 0.25f) / 0.4f);
-        float slow = Time.timeScale < 0.99f ? Mathf.Lerp(0.55f, 1f, Time.timeScale) : 1f;
+        float slow = SoundSpeed < 0.99f ? Mathf.Lerp(0.55f, 1f, SoundSpeed) : 1f;
         float lowPitch = Mathf.Lerp(0.8f, 1.55f, r), highPitch = Mathf.Lerp(0.62f, 1.18f, r);
         // sideways speed: the skid
         Vector3 pos = bikeGo.transform.position;

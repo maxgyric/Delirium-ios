@@ -1237,3 +1237,22 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - A map with its own .env starts from PlainLook; one without gets the soft sky and light, no haze.
 - Checked: the shaders themselves (HLSL -> SPIR-V -> WebGL) on a copy of the level, a 360-frame turn round it at the
   three hours; Look.cs and the Fx files compiled against stubs. Not run in Unity here: CI's log is the first compile.
+
+## Shots, dust, blows; Reset cleans the blood (26 Dec 2026)
+- **Reset left the blood**: ResetAll only stopped the wounds; FxClearMarks was the map change's. Now FxClean (FxFeel.cs):
+  marks on the map, what's in the air, the holes, blood, bruises and pallor on every man (GoreClear, shown at once), cases,
+  dust. "Reset here / pose" clean that man and close his wounds.
+- **Dust and smoke** (FxDust.cs, Fx/DeliriumDust.shader): Tools/fx/dustsim.c is a small 3D smoke solver; four runs of 64
+  frames baked with their light from six sides (DustA, DustB) and each pixel's motion (DustFlow), so they take the sun and
+  sky of whatever hour and stay smooth in slow motion. Quads in one mesh, faded into the surface by its plane (no depth
+  texture needed). `First`: the frame a puff starts at; at 0 it's a round ball (cotton wool under a falling man).
+- Bodies: Contacts (Sounds.cs) tells where a part came down and how fast: a ring of dust; parts that slide leave a trail;
+  every Sfx.Land a small ring.
+- **Bullets** (FxHits.cs): by surface. A map's is told by its material's name (submesh by the hit's triangle), the
+  sandbox's is stone. Marks: Tools/fx/marks.py (slopes, tone, shape), lit. Chips and spent cases (FxBits.cs) fall, bounce
+  and settle by their own rays, one mesh; the cases ring (Sfx.Case), metal pings (Sfx.Ping). Water: a column.
+- **The gun** (FxGun.cs, Fx/DeliriumGunFlash.shader): the flash marched through a box, 18 steps (Quest 9), shape by gun.
+- **Blows** (FxFeel.cs): time held 45-95 ms (not in slow motion or VR), dust off the clothes, sweat, the camera's kick.
+  The shake moves the camera only between OnPreCull and OnPostRender: aiming never sees it. Settings > Impact.
+- Checked: the real C# files run under mono on a floor and a wall, what they drew rendered in the browser with the real
+  shaders, frame by frame. Not run in Unity here.

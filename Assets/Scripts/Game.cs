@@ -394,7 +394,8 @@ public partial class Game : MonoBehaviour
 
     void BuildSandbox()
     {
-        LookLoad(); // (Look.cs)
+        LookLoad();
+        FeelLoad(); // (the two: Look.cs, FxFeel.cs)
         LookMaterials();
         matFlash = Mat(new Color(1f, 0.75f, 0.2f));
 
@@ -585,7 +586,6 @@ public partial class Game : MonoBehaviour
     void ResetAll()
     {
         Drop();
-        wounds.Clear(); // (their bleeding stops with it)
         DiveEnd();
         DiveDollStop();
         foreach (var b in bots) BotReset(b);
@@ -598,6 +598,7 @@ public partial class Game : MonoBehaviour
             m.Killed = m.Rising = m.Broken = m.Cut = m.Limp = m.VelSet = false;
             if (m.Hero) HeroPlace(m.Home, m.Yaw);
         }
+        FxClean(); // blood off them, the floor and the walls, wounds, marks, what's in the air (FxFeel.cs)
     }
 
     void Update()
@@ -889,6 +890,9 @@ public partial class Game : MonoBehaviour
     {
         if (!running || nm == null) return;
         PhysViewGather();
+        FeelUpdate();   // (a held hit, the camera's kick: FxFeel.cs)
+        BodyDust(Time.deltaTime);
+        BitsUpdate(Time.deltaTime);
         foreach (var m in men)
         {
             if (!m.Rising) continue;
@@ -915,6 +919,8 @@ public partial class Game : MonoBehaviour
         }
         BotsPose(); // (the hostile men on their clips)
         BurnUpdate(); // (the burning men's flames: FxBurn.cs)
+        GunFxUpdate(Time.deltaTime);
+        PuffsUpdate(Time.deltaTime);
         if (heroOn)
         {
             BikePose();
@@ -1088,6 +1094,7 @@ public partial class Game : MonoBehaviour
                 {
                     nm.MeleeHit(owner, point, (flat + Vector3.up * 0.15f) * 75f, cam.transform.position);
                     Play(Sfx.Punch, point);
+                FxStruck(m, point, flat, 0.5f, true);
                     if (UnityEngine.Random.value < 0.4f) FxBlood(point, flat, 0.3f);
                     break;
                 }
@@ -1099,6 +1106,7 @@ public partial class Game : MonoBehaviour
             case Tool.Punch:
                 nm.MeleeHit(owner, point, (flat + Vector3.up * 0.15f) * 75f, cam.transform.position);
                 Play(Sfx.Punch, point);
+                FxStruck(m, point, flat, 0.5f, true);
                 if (UnityEngine.Random.value < 0.4f) FxBlood(point, flat, 0.3f);
                 break;
             case Tool.Blast:
@@ -1149,6 +1157,7 @@ public partial class Game : MonoBehaviour
                 if (burns) Ignite(m);
             }
             Play(Sfx.Boom, at, 1f);
+            Kick(at, 0.95f, 12f + radius * 2f);
         };
         if (!toon)
         {

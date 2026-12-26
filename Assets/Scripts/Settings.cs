@@ -130,6 +130,7 @@ public partial class Game
     void SettingsTab()
     {
         LookTab(); // (Look.cs)
+        if (!vrOn) FeelTab(); // (FxFeel.cs)
 
         Head("Picture");
         float s = Slide("Resolution", Mathf.Round(renderScale * 100f), 40f, 100f, "%") / 100f;

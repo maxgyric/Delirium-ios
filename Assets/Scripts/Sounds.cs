@@ -7,7 +7,7 @@ using UnityEngine;
 
 public partial class Game
 {
-    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Splash, Count }
+    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Splash, Case, Ping, Count }
 
     AudioClip[] sfx;
     AudioSource[] voices;
@@ -34,6 +34,8 @@ public partial class Game
         sfx[(int)Sfx.Sniper] = Make("sniper", rng, 0.9f, 95f, 1f, 1f, 0.09f, 0.55f, 0.16f);
         sfx[(int)Sfx.Jump] = Whoosh("jump", rng, 0.2f);
         sfx[(int)Sfx.Splash] = Make("splash", rng, 0.75f, 55f, 0.35f, 1f, 0.2f, 0.45f, 0.05f);
+        sfx[(int)Sfx.Case] = Ring("case", rng, 0.22f, new[] { 4100f, 6350f, 8900f, 11800f }, 0.045f, 0.25f);
+        sfx[(int)Sfx.Ping] = Ring("ping", rng, 0.5f, new[] { 1250f, 2310f, 3720f, 5480f, 7900f }, 0.11f, 0.8f);
         // (the spurt you gave: Resources/BloodSquirt.wav; else a made-up one)
         sfx[(int)Sfx.Squirt] = Resources.Load<AudioClip>("BloodSquirt") ?? Squirt("squirt", rng, 0.3f);
         var go = new GameObject("Sounds");
@@ -94,6 +96,26 @@ public partial class Game
         return clip;
     }
 
+    // Struck metal: tones that don't fit one another, the higher the sooner gone, a tick at the start.
+    static AudioClip Ring(string name, System.Random rng, float seconds, float[] hz, float decay, float tick)
+    {
+        int n = (int)(seconds * kRate);
+        var data = new float[n];
+        float peak = 1e-6f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)kRate, v = tick * (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-t / 0.004f);
+            for (int k = 0; k < hz.Length; k++) v += Mathf.Sin(2f * Mathf.PI * hz[k] * t + k) * Mathf.Exp(-t / (decay * (1f - 0.13f * k))) / (1f + 0.6f * k);
+            v *= Mathf.Clamp01(i / 12f) * Mathf.Clamp01((n - i) / 400f);
+            data[i] = v;
+            peak = Mathf.Max(peak, Mathf.Abs(v));
+        }
+        for (int i = 0; i < n; i++) data[i] *= 0.8f / peak;
+        var clip = AudioClip.Create(name, n, 1, kRate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
     // Air: soft noise swelling and fading.
     static AudioClip Whoosh(string name, System.Random rng, float seconds)
     {
@@ -113,6 +135,7 @@ public partial class Game
 
     void Play(Sfx what, Vector3 at, float loud = 1f)
     {
+        if (what == Sfx.Land) FxLanded(at, loud); // (the dust of it: FxDust.cs)
         if (sfx == null || cam == null || volume <= 0f) return;
         float far = Vector3.Distance(cam.transform.position, at);
         float v = volume * loud / (1f + far * 0.09f);
@@ -120,7 +143,7 @@ public partial class Game
         var s = voices[voice];
         voice = (voice + 1) % voices.Length;
         // a little off in pitch each time; lower in slow motion
-        float pitch = UnityEngine.Random.Range(0.96f, 1.04f) * (Time.timeScale < 0.99f ? Mathf.Lerp(0.55f, 1f, Time.timeScale) : 1f);
+        float pitch = UnityEngine.Random.Range(0.96f, 1.04f) * (SoundSpeed < 0.99f ? Mathf.Lerp(0.55f, 1f, SoundSpeed) : 1f);
         if (PlayGta(what, v, pitch)) return; // the game's own, when your GTA IV's audio files are there
         s.pitch = pitch * UnityEngine.Random.Range(0.96f, 1.04f);
         s.PlayOneShot(sfx[(int)what], Mathf.Clamp01(v));
@@ -152,6 +175,11 @@ public partial class Game
     {
         var now = st.Contacts;
         if (now == null || st.PartSpeed == null) return;
+        var tr = TrailOf(m); // (for the dust he drags: FxDust.cs)
+        tr.Touch = now;
+        tr.Upright = !st.Fallen;
+        tr.Wet = st.InWater;
+        tr.StAt = Time.frameCount;
         if (m.Touch == null || m.Touch.Length != now.Length || m.TouchedAt == null)
         {
             m.Touch = (int[])now.Clone(); // the first look: nothing new
@@ -161,6 +189,7 @@ public partial class Game
         }
         bool upright = !st.Fallen && (st.Balancing || st.Stance.HasValue);
         float hit = 0f;
+        int hitBy = 0;
         Vector3 at = m.Body.Hips.position;
         for (int k = 0; k < now.Length; k++)
         {
@@ -180,8 +209,9 @@ public partial class Game
                 }
                 continue;
             }
-            if (away > 0.2f && speed > 2.2f) hit = Mathf.Max(hit, speed);
+            if (away > 0.2f && speed > 2.2f && speed > hit) { hit = speed; hitBy = k; }
         }
+        if (hit > 0f && !st.InWater) BodyFell(m, hitBy, hit, st.Velocity); // (dust: FxDust.cs)
         if (hit > 0f && Time.time - m.SfxAt > 0.25f)
         {
             Play(Sfx.Impact, at, Mathf.Clamp((hit - 1.5f) / 6f, 0.2f, 1f));

@@ -402,6 +402,7 @@ public partial class Game
                 if (UnityEngine.Random.value < 0.5f) FxBlood(at, fwd, 0.35f);
                 Attacked(t);
                 Play(Sfx.Punch, at);
+                FxStruck(t, at, fwd, 0.5f, true);
             }
         }
     }
@@ -1045,6 +1046,10 @@ public partial class Game
         Vector3 eject = gunModel != null ? gunModel.transform.TransformDirection(new Vector3(0f, 0.5f, -1f)) : hero.Body.transform.right;
         FxMuzzle(muzzle, barrel, eject, gun);
         PlayGun(muzzle);
+        // (the camera's: a push back and up, a shiver by the gun)
+        float kick = gun.Pellets ? 1f : gun.Name == "sniper" ? 1.1f : gun.Name == "deagle" ? 0.75f : gun.Name == "ak47" ? 0.5f : gun.Name == "smg" ? 0.28f : 0.4f;
+        Kick(cam.transform.position, 0.12f + 0.24f * kick, 10f);
+        KickPush(cam.transform.up * 0.8f - cam.transform.forward + cam.transform.right * UnityEngine.Random.Range(-0.4f, 0.4f), 0.55f * kick);
         Missed(ray, m);
         if (m == null || m.Rising) return;
         var owner = m.Body.transform;

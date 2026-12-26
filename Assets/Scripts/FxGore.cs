@@ -607,7 +607,8 @@ public partial class Game
         if (!gores.TryGetValue(m, out var g) || g.Failed) return;
         if (g.Vol != null) Array.Clear(g.Vol, 0, g.Vol.Length);
         g.Holes = g.HoleNext = 0;
-        g.Lost = 0f;
+        g.Lost = g.UploadAt = 0f; // (shown clean at once)
+        g.Bled = -999f;
         g.Runs.Clear();
         g.Dirty = g.Props = true;
     }
