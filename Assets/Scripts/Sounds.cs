@@ -7,7 +7,7 @@ using UnityEngine;
 
 public partial class Game
 {
-    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Splash, Case, Ping, Count }
+    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Splash, Case, Ping, Scrape, SlowIn, SlowOut, Count }
 
     AudioClip[] sfx;
     AudioSource[] voices;
@@ -36,6 +36,9 @@ public partial class Game
         sfx[(int)Sfx.Splash] = Make("splash", rng, 0.75f, 55f, 0.35f, 1f, 0.2f, 0.45f, 0.05f);
         sfx[(int)Sfx.Case] = Ring("case", rng, 0.22f, new[] { 4100f, 6350f, 8900f, 11800f }, 0.045f, 0.25f);
         sfx[(int)Sfx.Ping] = Ring("ping", rng, 0.5f, new[] { 1250f, 2310f, 3720f, 5480f, 7900f }, 0.11f, 0.8f);
+        sfx[(int)Sfx.Scrape] = Ring("scrape", rng, 0.24f, new[] { 910f, 1730f, 2890f, 4410f }, 0.12f, 0f, 0.9f);
+        sfx[(int)Sfx.SlowIn] = Sweep("slow in", rng, 0.75f, 330f, 46f);
+        sfx[(int)Sfx.SlowOut] = Sweep("slow out", rng, 0.4f, 60f, 300f);
         // (the spurt you gave: Resources/BloodSquirt.wav; else a made-up one)
         sfx[(int)Sfx.Squirt] = Resources.Load<AudioClip>("BloodSquirt") ?? Squirt("squirt", rng, 0.3f);
         var go = new GameObject("Sounds");
@@ -97,20 +100,40 @@ public partial class Game
     }
 
     // Struck metal: tones that don't fit one another, the higher the sooner gone, a tick at the start.
-    static AudioClip Ring(string name, System.Random rng, float seconds, float[] hz, float decay, float tick)
+    static AudioClip Ring(string name, System.Random rng, float seconds, float[] hz, float decay, float tick, float grit = 0f)
     {
         int n = (int)(seconds * kRate);
         var data = new float[n];
-        float peak = 1e-6f;
+        float peak = 1e-6f, low = 0f;
         for (int i = 0; i < n; i++)
         {
             float t = i / (float)kRate, v = tick * (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-t / 0.004f);
             for (int k = 0; k < hz.Length; k++) v += Mathf.Sin(2f * Mathf.PI * hz[k] * t + k) * Mathf.Exp(-t / (decay * (1f - 0.13f * k))) / (1f + 0.6f * k);
+            // (dragged, not struck: the tones shaken by noise)
+            if (grit > 0f) { low += 0.35f * ((float)(rng.NextDouble() * 2.0 - 1.0) - low); v = Mathf.Lerp(v, (0.35f * v + 2.2f * low) * Mathf.Sin(Mathf.PI * i / n), grit); }
             v *= Mathf.Clamp01(i / 12f) * Mathf.Clamp01((n - i) / 400f);
             data[i] = v;
             peak = Mathf.Max(peak, Mathf.Abs(v));
         }
         for (int i = 0; i < n; i++) data[i] *= 0.8f / peak;
+        var clip = AudioClip.Create(name, n, 1, kRate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    // Time bending: a soft low tone sliding from one pitch to another under a breath of air.
+    static AudioClip Sweep(string name, System.Random rng, float seconds, float from, float to)
+    {
+        int n = (int)(seconds * kRate);
+        var data = new float[n];
+        float low = 0f, phase = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float k = i / (float)n, hz = from * Mathf.Pow(to / from, Mathf.Sqrt(k));
+            phase += 2f * Mathf.PI * hz / kRate;
+            low += (0.02f + 0.10f * hz / 330f) * ((float)(rng.NextDouble() * 2.0 - 1.0) - low);
+            data[i] = (Mathf.Sin(phase) * 0.5f + Mathf.Sin(phase * 0.5f) * 0.3f + low * 1.1f) * Mathf.Pow(Mathf.Sin(Mathf.PI * Mathf.Pow(k, 0.55f)), 1.5f) * 0.8f;
+        }
         var clip = AudioClip.Create(name, n, 1, kRate, false);
         clip.SetData(data, 0);
         return clip;

@@ -101,7 +101,7 @@ public partial class Game
     }
 
     static readonly Color kSpark = new Color(1f, 0.78f, 0.42f, 1f);
-    void SparkOff(Vector3 at, Vector3 v, float life) => Emit(fx.Sparks, P(at, v, Random.Range(0.006f, 0.013f), life, Color.Lerp(kSpark, Color.white, Random.value * 0.5f)));
+    void SparkOff(Vector3 at, Vector3 v, float life, float big = 1f) => Emit(fx.Sparks, P(at, v, Random.Range(0.006f, 0.013f) * big, life, Color.Lerp(kSpark, Color.white, Random.value * 0.5f)));
     void SparkBurst(Vector3 at, float size) => Emit(fx.Flash, P(at, Vector3.zero, size, 0.045f, new Color(1f, 0.85f, 0.6f, 0.9f)));
 
     // ------------------------------------------------------------------ the mark it leaves (Tools/fx/marks.py)

@@ -46,7 +46,7 @@ public partial class Game
             Mist = FxSystem(root, "Blood mist", BloodMat("BloodDrop", 1f) ?? FxMat(sh, soft, false), 0.15f, OnQuest ? 80 : 200, false, 0f),
             Drops = FxSystem(root, "Blood drops", BloodMat("BloodDrop", 0f) ?? FxMat(sh, blob, false), 1f, OnQuest ? 160 : 400, true, 0.007f),
             Micro = FxSystem(root, "Blood specks", BloodMat("BloodDrop", 0f) ?? FxMat(sh, blob, false), 1f, OnQuest ? 80 : 220, true, 0.006f),
-            Sparks = FxSystem(root, "Sparks", FxMat(sh, blob, true), 0.9f, OnQuest ? 120 : 300, true, 0.006f),
+            Sparks = FxSystem(root, "Sparks", FxMat(sh, blob, false), 0.9f, OnQuest ? 120 : 300, true, 0.006f),
             Dust = FxSystem(root, "Dust", FxMat(sh, soft, false), -0.05f, OnQuest ? 80 : 200, false, 0f),
             Flash = FxSystem(root, "Muzzle flash", FxMat(sh, star, true), 0f, 40, false, 0f),
             Tracer = FxSystem(root, "Tracers", FxMat(sh, blob, true), 0f, 60, true, 0.0035f),
@@ -62,12 +62,14 @@ public partial class Game
         FxSolid(fx.Drops, 1.15f);
         FxSolid(fx.Micro, 1.1f);
         BloodLoad(); // (FxBlood.cs)
-        // sparks: brighter than white (they glow: Look.cs), thin, they bounce and die
+        // sparks: brighter than white (they glow: Look.cs), thin, they bounce and die. Laid over what's behind, not added to
+        // it: added to a sunlit floor they were lost
         FxCollide(fx.Sparks, 0.42f, 0.25f, false);
         FxSolid(fx.Sparks, 1.4f);
+        fx.Sparks.GetComponent<ParticleSystemRenderer>().sharedMaterial.renderQueue = 3015; // (over the dust they fly out of)
         if (!OnQuest)
         {
-            fx.Sparks.GetComponent<ParticleSystemRenderer>().sharedMaterial.SetColor("_Color", new Color(5.5f, 3.6f, 2.2f, 1f));
+            fx.Sparks.GetComponent<ParticleSystemRenderer>().sharedMaterial.SetColor("_Color", new Color(6.5f, 3.1f, 1.1f, 1f));
             fx.Flash.GetComponent<ParticleSystemRenderer>().sharedMaterial.SetColor("_Color", new Color(3.5f, 2.6f, 1.7f, 1f));
             fx.Tracer.GetComponent<ParticleSystemRenderer>().sharedMaterial.SetColor("_Color", new Color(3f, 2.1f, 1.2f, 1f));
         }
@@ -245,7 +247,8 @@ public partial class Game
         Vector3 d = to - from;
         float dist = d.magnitude;
         if (dist < 1.5f) return;
-        const float speed = 320f;
+        WakeAdd(from, to); // (in slow motion the air stays bent where it went: FxSlow.cs)
+        float speed = slowK > 0.4f ? 130f : 320f;
         Emit(fx.Tracer, P(from + d / dist * 0.6f, d / dist * speed, 0.025f, Mathf.Max(0.02f, (dist - 0.6f) / speed), new Color(1f, 0.85f, 0.55f, 0.85f)));
     }
 

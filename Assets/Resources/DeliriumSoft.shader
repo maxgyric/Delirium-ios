@@ -13,6 +13,7 @@ Shader "Delirium/Soft"
         _Pattern ("Pattern", Float) = 0
         _Sheen ("Shine", Range(0,1)) = 0.35
         _Tint ("Vertex colours", Float) = 0
+        _Sway ("Moved by the wind (by the colour's alpha)", Float) = 0
     }
     SubShader
     {
@@ -22,10 +23,11 @@ Shader "Delirium/Soft"
         #pragma surface surf SoftLook fullforwardshadows vertex:vert
         #pragma target 3.0
         #include "DeliriumSoft.cginc"
+        #include "Fx/DeliriumAir.cginc"
 
         sampler2D _MainTex;
         fixed4 _Color, _Color2;
-        half _Pattern, _Sheen, _Tint;
+        half _Pattern, _Sheen, _Tint, _Sway;
 
         struct Input
         {
@@ -38,6 +40,7 @@ Shader "Delirium/Soft"
         void vert(inout appdata_full v, out Input o)
         {
             UNITY_INITIALIZE_OUTPUT(Input, o);
+            if (_Sway > 0) v.vertex.xyz += AirSway(v.vertex.xyz) * (v.color.a * v.color.a * _Sway);
             half3 t = v.color.rgb;
         #ifndef UNITY_COLORSPACE_GAMMA
             t = GammaToLinearSpace(t);
@@ -110,6 +113,8 @@ Shader "Delirium/Soft"
                 float near = saturate(1 - fwidth(p.x) / 0.5);
                 c = lerp(c, _Color2.rgb * IN.tint.rgb, smoothstep(0.34, 0.66, a + (b - 0.5) * 0.35 * near));
                 c *= 0.92 + 0.16 * b * near;
+                // the clouds' shadows going over
+                c *= lerp(0.76, 1.03, smoothstep(0.36, 0.60, N2((p.xz - _AirWind.xy * _Time.y * 2.6) * 0.011) * 0.7 + N2((p.xz - _AirWind.xy * _Time.y * 3.1) * 0.031) * 0.3));
                 gloss = 0;
             }
             o.Albedo = c;

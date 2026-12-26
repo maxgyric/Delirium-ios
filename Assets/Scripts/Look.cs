@@ -44,6 +44,7 @@ public partial class Game
         cornerShade = PlayerPrefs.GetInt(kPrefShade, 1) == 1;
         glowMuch = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefGlow, 0.6f), 0f, 1.5f);
         smoothEdges = PlayerPrefs.GetInt(kPrefSmooth, 4);
+        airOn = PlayerPrefs.GetInt(kPrefAir, 1) != 0;
         if (smoothEdges != 1 && smoothEdges != 2) smoothEdges = 4;
     }
 
@@ -54,6 +55,7 @@ public partial class Game
         PlayerPrefs.SetInt(kPrefShade, cornerShade ? 1 : 0);
         PlayerPrefs.SetFloat(kPrefGlow, glowMuch);
         PlayerPrefs.SetInt(kPrefSmooth, smoothEdges);
+        PlayerPrefs.SetInt(kPrefAir, airOn ? 1 : 0);
         PlayerPrefs.Save();
     }
 
@@ -181,6 +183,7 @@ public partial class Game
         matLand = SoftMat(Rgb(0x64894f), 3, Rgb(0x86a25a), 0f);
         matTrees = SoftMat(Color.white, 0, Color.white, 0f);
         if (matTrees.HasProperty("_Tint")) matTrees.SetFloat("_Tint", 1f);
+        if (matTrees.HasProperty("_Sway")) matTrees.SetFloat("_Sway", 0.9f);
     }
 
     // ------------------------------------------------------------------ the land round it: a meadow, hills, trees
@@ -226,12 +229,13 @@ public partial class Game
         {
             float a = R(0f, 6.283f), r = Mathf.Lerp(50f, 260f, Mathf.Pow(R(0f, 1f), 1.5f));
             float x = Mathf.Cos(a) * r, z = Mathf.Sin(a) * r;
+            if (Mathf.Abs(x) < 43.5f && Mathf.Abs(z) < 43.5f) continue; // (the floor's corners reach that far)
             // in groves, open ground between
             if (Mathf.PerlinNoise(x * 0.021f + 5f, z * 0.021f + 31f) < 0.52f) continue;
             made++;
             var at = new Vector3(x, LandHeight(x, z) - 0.1f, z);
             float s = R(0.75f, 1.35f);
-            int kind = made % 5;
+            int kind = made % 5, first = tp.Count;
             var trunk = Rgb(0x8a5f4a);
             Color leaf = kind == 0 ? Rgb(0xd9a75a) : kind == 1 ? Rgb(0x6fa35c) : kind == 2 ? Rgb(0x5b9468) : kind == 3 ? Rgb(0x88b25c) : Rgb(0x4f8a6a);
             leaf = Color.Lerp(leaf, Color.white, R(0f, 0.10f));
@@ -250,16 +254,21 @@ public partial class Game
                 Ball(tp, tn, tc, tt, at + new Vector3(R(0.9f, 1.4f) * s, R(3.0f, 3.6f) * s, R(-0.7f, 0.7f) * s), 1.30f * s, Color.Lerp(leaf, Color.black, 0.06f));
                 Ball(tp, tn, tc, tt, at + new Vector3(-R(0.8f, 1.3f) * s, R(3.2f, 3.9f) * s, R(-0.9f, 0.9f) * s), 1.35f * s, leaf);
             }
+            // (how much the wind moves it, in the colour's alpha: nothing at its foot, its top the most)
+            for (int q = first; q < tp.Count; q++) { var tcq = tc[q]; tcq.a = (byte)(255f * Mathf.Clamp01((tp[q].y - at.y) / (6.5f * s))); tc[q] = tcq; }
         }
         // bushes and stones near the floor's edge
         for (int i = 0; i < 70; i++)
         {
             float a = R(0f, 6.283f), r = R(59f, 90f), x = Mathf.Cos(a) * r, z = Mathf.Sin(a) * r;
             var at = new Vector3(x, LandHeight(x, z), z);
+            int first = tp.Count;
             if (i % 3 == 0) Ball(tp, tn, tc, tt, at + Vector3.up * 0.05f, R(0.35f, 0.9f), Rgb(0xb7b0a8), 0.6f);
             else Ball(tp, tn, tc, tt, at + Vector3.up * 0.25f, R(0.6f, 1.15f), Color.Lerp(Rgb(0x6c9c58), Rgb(0x9cb860), R(0f, 1f)), 0.8f);
+            for (int q = first; q < tp.Count; q++) { var tcq = tc[q]; tcq.a = (byte)(i % 3 == 0 ? 0 : 70); tc[q] = tcq; }
         }
         LandPiece("Trees", tp, tn, tc, tt, matTrees, true);
+        MakeGrass(land.transform); // (FxAir.cs)
         if (with != null) land.transform.SetParent(with, true);
         land.SetActive(softLook);
     }
@@ -412,6 +421,7 @@ public partial class Game
         postMat.SetFloat(kIdGlowMuch, steps > 0 ? glowMuch * 0.28f : 0f);
         postMat.SetFloat(kIdShadeMuch, ao != null ? 0.85f : 0f);
         postMat.SetFloat(kIdGrade, 1f);
+        SlowPost(postMat); // (slow motion: FxSlow.cs)
         Graphics.Blit(view, finished, postMat, 5);
         for (int i = 0; i < steps; i++) { RenderTexture.ReleaseTemporary(glow[i]); glow[i] = null; }
         if (ao != null) RenderTexture.ReleaseTemporary(ao);
@@ -434,6 +444,8 @@ public partial class Game
         if (!softLook) return;
         int hr = Grid(kHours, 3, hour);
         if (hr >= 0 && hr != hour) { hour = hr; LookApply(); LookSave(); }
+        bool ai = Tick(airOn, "Wind: grass, leaves, specks");
+        if (ai != airOn) { airOn = ai; if (grass != null) grass.SetActive(airOn); LookSave(); }
         if (vrOn) return;
         bool c = Tick(cornerShade, "Shade in the corners");
         if (c != cornerShade) { cornerShade = c; View(); LookSave(); }

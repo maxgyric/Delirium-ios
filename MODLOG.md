@@ -1256,3 +1256,19 @@ files (default.xex, the three exported files, the archives) are picked by the la
   The shake moves the camera only between OnPreCull and OnPostRender: aiming never sees it. Settings > Impact.
 - Checked: the real C# files run under mono on a floor and a wall, what they drew rendered in the browser with the real
   shaders, frame by frame. Not run in Unity here.
+
+## The rest of the effects: blast's aftermath, slow motion, the bike, the air (26 Dec 2026)
+- **After a blast** (FxBlast.cs, on the boom): a wave of dust along the ground, pieces flung, some trailing smoke (Bit.Smoke),
+  a scorched mark (Tools/fx/scorch.py; Hole shader's _Ember: its cracks glow out over 10 s, in the blast look's colour)
+  that shrinks till all its edge has ground under it, smoke off it for 8 s. In water: columns instead.
+- **Slow motion** (FxSlow.cs, the post shader's last pass): time eases to its new speed (SetSpeed no longer snaps it), a
+  ring runs out, quiet cool edges, colours part; a bullet's way stays bent 0.3 s: up to 6 segments, each a tube of rings in
+  metres (perspective-correct along it). Settings > Impact.
+- **The bike** (FxBike.cs): db_step now gives the tyres' slip in out[28], out[29]. Smoke, rubber strips (one mesh, 520
+  quads), dirt off earth, a landing's dust; the wreck's lowest corner scrapes: sparks, a scratch, a sound.
+- **The air** (FxAir.cs, Fx/DeliriumAir.cginc): one wind for the grass, the trees (Soft's _Sway by vertex alpha), smoke and
+  leaves; a blast's wave bends the grass, men part it. Specks of dust in the sun on any map. Settings > Look > Wind.
+- Sparks are laid over what's behind them, not added: on a sunlit floor added light was lost.
+- Trees stood on the floor's corners (the ring they're placed in starts at 50 m, the corner is at 56): kept off.
+- Checked as before: the real C# under mono, the real shaders in the browser, frame by frame. The bike there is a box on a
+  made-up path: its real slip numbers are to be seen on the phone. cargo couldn't fetch here: CI is lib.rs' first build.

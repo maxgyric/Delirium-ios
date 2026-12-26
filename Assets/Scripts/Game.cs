@@ -892,6 +892,9 @@ public partial class Game : MonoBehaviour
         PhysViewGather();
         FeelUpdate();   // (a held hit, the camera's kick: FxFeel.cs)
         BodyDust(Time.deltaTime);
+        AirUpdate(Time.deltaTime); // (the wind, leaves, specks: FxAir.cs)
+        BikeFx(Time.deltaTime);
+        BlastUpdate();
         BitsUpdate(Time.deltaTime);
         foreach (var m in men)
         {
@@ -1158,6 +1161,7 @@ public partial class Game : MonoBehaviour
             }
             Play(Sfx.Boom, at, 1f);
             Kick(at, 0.95f, 12f + radius * 2f);
+            BlastAfter(toon ? ground : at, scale, blastLook); // (the wave, the pieces, the scorched place: FxBlast.cs)
         };
         if (!toon)
         {

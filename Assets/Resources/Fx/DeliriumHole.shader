@@ -2,7 +2,7 @@
 // freshly broken pale) and its shape; lit by the sun and sky, so a crater's rim catches the light from any side.
 Shader "Hidden/Delirium/Hole"
 {
-    Properties { _MainTex ("Marks", 2D) = "black" {} _Color ("The wall's own", Color) = (.6,.57,.52,1) _Fresh ("Broken", Color) = (.8,.77,.72,1) _Cell ("Cell", Vector) = (0,0,.25,.25) _Metal ("Metal", Float) = 0 }
+    Properties { _MainTex ("Marks", 2D) = "black" {} _Color ("The wall's own", Color) = (.6,.57,.52,1) _Fresh ("Broken", Color) = (.8,.77,.72,1) _Cell ("Cell", Vector) = (0,0,.25,.25) _Metal ("Metal", Float) = 0 _Ember ("Embers", Color) = (0,0,0,0) }
     SubShader
     {
         Tags { "Queue"="AlphaTest+40" "RenderType"="Transparent" "IgnoreProjector"="True" "DisableBatching"="True" }
@@ -21,7 +21,7 @@ Shader "Hidden/Delirium/Hole"
             #include "UnityLightingCommon.cginc"
             #include "AutoLight.cginc"
             sampler2D _MainTex;
-            float4 _Color, _Fresh, _Cell;
+            float4 _Color, _Fresh, _Cell, _Ember; // (_Ember: what glows where the mark is lightest, a blast's cracks: FxBlast.cs)
             float _Metal;
             struct appdata { float4 vertex : POSITION; float2 uv : TEXCOORD0; };
             struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 w : TEXCOORD1; float3 x : TEXCOORD2; float3 y : TEXCOORD3; UNITY_FOG_COORDS(4) SHADOW_COORDS(5) };
@@ -52,6 +52,7 @@ Shader "Hidden/Delirium/Hole"
                 // bare metal: the sky and the sun in it
                 float3 r = reflect(-v, n);
                 o = lerp(o, c * (max(0, ShadeSH9(float4(r, 1))) * lerp(.5, 1.7, smoothstep(-.2, .9, r.y)) + _LightColor0.rgb * pow(saturate(dot(r, l)), 24) * 1.6 * atten + sky * .25), _Metal * open * saturate((t.b - .45) * 4));
+                o += _Ember.rgb * pow(saturate((t.b - .52) * 2.2), 1.6);
                 float4 q = float4(o, t.a);
                 UNITY_APPLY_FOG(i.fogCoord, q);
                 return q;

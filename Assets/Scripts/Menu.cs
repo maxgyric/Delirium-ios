@@ -59,7 +59,9 @@ public partial class Game
     {
         speed = s;
         holdUntil = -1f; // (a held hit: FxFeel.cs)
-        Time.timeScale = paused ? 0f : speed;
+        // (time eases to its new speed: FxSlow.cs; at once where nothing would ease it)
+        if (paused || vrOn || !running) Time.timeScale = paused ? 0f : speed;
+        else if (Time.timeScale < 0.01f) Time.timeScale = Mathf.Min(speed, 0.1f);
     }
 
     // A man just taken by Delirium (each ragdoll is a new body): the menu's settings onto it.

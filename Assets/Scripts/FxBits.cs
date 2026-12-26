@@ -13,7 +13,7 @@ public partial class Game
         public Vector3 P, V, W, S; // where, speed, spin (rad/s), size (m)
         public Quaternion Q;
         public BitKind K;
-        public float Age, Life, R;
+        public float Age, Life, R, Smoke; // Smoke: seconds more it trails smoke
         public bool Still, Rang;
         public Color32 C;
     }
@@ -155,13 +155,13 @@ public partial class Game
     }
 
     // what a bullet (or a body) breaks off: `n` of them, `k` times the usual size
-    void Chips(Vector3 at, Vector3 normal, Vector3 way, Surf s, Color own, int n, float k)
+    void Chips(Vector3 at, Vector3 normal, Vector3 way, Surf s, Color own, int n, float k, float fast = 1f)
     {
         if (OnQuest) n = (n + 1) / 2;
         for (int i = 0; i < n; i++)
         {
             float u = UnityEngine.Random.value, big = Mathf.Lerp(0.009f, 0.034f, u * u * u) * k, shade = UnityEngine.Random.Range(0.75f, 1.12f);
-            Vector3 v = (way.normalized * 0.7f + normal * UnityEngine.Random.Range(0.4f, 1.2f) + Rnd(0.75f)) * UnityEngine.Random.Range(1.2f, 4.6f) * Mathf.Lerp(1.15f, 0.6f, u);
+            Vector3 v = (way.normalized * 0.7f + normal * UnityEngine.Random.Range(0.4f, 1.2f) + Rnd(0.75f)) * UnityEngine.Random.Range(1.2f, 4.6f) * Mathf.Lerp(1.15f, 0.6f, u) * fast;
             Vector3 size = new Vector3(UnityEngine.Random.Range(0.7f, 1.3f), UnityEngine.Random.Range(0.45f, 0.9f), UnityEngine.Random.Range(0.8f, 1.4f)) * big;
             Color c;
             var kind = BitKind.Chip0 + UnityEngine.Random.Range(0, 3);
@@ -189,6 +189,13 @@ public partial class Game
             b.Age += dt;
             if (b.Age >= b.Life || b.P.y < -500f) { bits.RemoveAt(i); continue; }
             if (!b.Still && dt > 0f) BitMove(ref b, dt);
+            if (b.Smoke > 0f && dt > 0f)
+            {
+                float was = b.Smoke;
+                b.Smoke -= dt;
+                if (Mathf.FloorToInt(was * 38f) != Mathf.FloorToInt(b.Smoke * 38f))
+                    PuffAdd(b.P, b.V * 0.06f + Rnd(0.1f), 0.2f, UnityEngine.Random.Range(0.34f, 0.55f), UnityEngine.Random.Range(0.45f, 0.9f), new Color(0.27f, 0.26f, 0.26f, 0.30f * Mathf.Clamp01(b.Smoke * 1.5f)), b.P - Vector3.up * 50f, Vector3.up, 1f, 2f, 0.3f, 12f);
+            }
             bits[i] = b;
         }
         if (bits.Count == 0) return;

@@ -15,7 +15,7 @@ public partial class Game
         public Color32 C;
     }
     readonly List<Puff> puffs = new List<Puff>();
-    int PuffMax => OnQuest ? 60 : 170;
+    int PuffMax => OnQuest ? 60 : 300;
     Mesh puffMesh;
     Material puffMat;
     bool puffTried;
@@ -85,7 +85,8 @@ public partial class Game
             if (p.Age >= p.Life) { puffs.RemoveAt(i); continue; }
             if (p.Run < 2)
             {
-                p.V *= Mathf.Exp(-p.Drag * dt);
+                // (slowed to the air's own way: smoke leans with the wind)
+                p.V = Vector3.Lerp(airWind * (p.Rise > 0f ? 0.45f : 0f), p.V, Mathf.Exp(-p.Drag * dt));
                 p.V.y += p.Rise * dt;
                 p.P += p.V * dt;
                 p.Turn += p.Spin * dt * Mathf.Exp(-p.Age * 1.5f);

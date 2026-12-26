@@ -171,7 +171,7 @@ pub unsafe extern "C" fn db_nudge(h: i32, pos: *const f32, vel: *const f32) -> i
 /// One step: `input` 5 floats (throttle 0..1, brake 0..1, steer -1..1 (+ right), lean -1 back..1 forward,
 /// handbrake 0/1); `ground` 14 floats (a wheel each: hit 0/1, point (3), normal (3)); `out` 32 floats:
 /// pos (3), rot (4), vel (3), ang (3), steer angle, lean, pitch, speed along, gear, revs, front x, rear x,
-/// front spin, rear spin, front on, rear on, fallen, drive, front contact (3) .. (see Bike.cs)
+/// front spin, rear spin, front on, rear on, fallen, drive, shift, front slip, rear slip (see Bike.cs, FxBike.cs)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn db_step(h: i32, dt: f32, input: *const f32, ground: *const f32, out: *mut f32) -> i32 {
     match with(|s| {
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn db_step(h: i32, dt: f32, input: *const f32, ground: *co
                  b.ang[0], b.ang[1], b.ang[2], b.steer, b.lean, b.pitch, along, b.gear.gear as f32, b.gear.revs,
                  b.wheels[0].x, b.wheels[1].x, b.wheels[0].spin, b.wheels[1].spin,
                  b.wheels[0].grounded as i32 as f32, b.wheels[1].grounded as i32 as f32, b.fallen as i32 as f32, b.drive,
-                 b.shift, 0.0, 0.0, 0.0, 0.0];
+                 b.shift, b.wheels[0].slip, b.wheels[1].slip, 0.0, 0.0];
         unsafe { std::ptr::copy_nonoverlapping(v.as_ptr(), out, v.len()) };
         Ok(())
     }) {

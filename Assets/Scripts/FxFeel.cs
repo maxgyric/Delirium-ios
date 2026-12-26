@@ -17,6 +17,7 @@ public partial class Game
     {
         hitHold = PlayerPrefs.GetInt(kPrefHold, 1) != 0;
         camShake = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefShake, 1f), 0f, 1.5f);
+        slowLook = PlayerPrefs.GetInt(kPrefSlowLook, 1) != 0;
         if (cam != null && cam.GetComponent<CamKick>() == null) cam.gameObject.AddComponent<CamKick>().G = this;
     }
 
@@ -24,6 +25,7 @@ public partial class Game
     {
         PlayerPrefs.SetInt(kPrefHold, hitHold ? 1 : 0);
         PlayerPrefs.SetFloat(kPrefShake, camShake);
+        PlayerPrefs.SetInt(kPrefSlowLook, slowLook ? 1 : 0);
         PlayerPrefs.Save();
     }
 
@@ -102,6 +104,7 @@ public partial class Game
     {
         float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
         if (holdUntil > 0f && Time.unscaledTime >= holdUntil) HoldEnd();
+        SlowUpdate(dt); // (FxSlow.cs)
         kickT = Mathf.Max(0f, kickT - dt * 1.9f);
         // (small steps: a stiff spring at 30 frames a second)
         for (int i = 0; i < 4; i++)
@@ -119,6 +122,8 @@ public partial class Game
         if (h != hitHold) { hitHold = h; HoldEnd(); FeelSave(); }
         float s = Slide("Camera shake", Mathf.Round(camShake * 100f), 0f, 150f, camShake < 0.005f ? " (off)" : "%") / 100f;
         if (Mathf.Abs(s - camShake) > 0.004f) { camShake = s; FeelSave(); }
+        bool sl = Tick(slowLook, "Slow motion's own look");
+        if (sl != slowLook) { slowLook = sl; FeelSave(); }
         Info("Shots, blows, blasts and falls near you shake the view a little. The aim isn't moved by it.");
     }
 
@@ -169,6 +174,10 @@ public partial class Game
         puffs.Clear();
         bits.Clear();
         gunFlashes.Clear();
+        burnt.Clear();
+        wakes.Clear();
+        skids.Clear();
+        foreach (var l in skidLines) l.On = false;
         barrelHeat = gunGlow = 0f;
         if (fx != null)
             foreach (var ps in new[] { fx.Mist, fx.Drops, fx.Micro, fx.Sparks, fx.Dust, fx.Flash, fx.Tracer, fx.Splash, fx.Sweat })
