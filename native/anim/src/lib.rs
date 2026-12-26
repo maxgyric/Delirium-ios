@@ -589,17 +589,9 @@ impl Anim {
         }
         // the guns' model beside it (male_guns.mdl: the aims, shots, reloads), on the same skeleton. (Only it: the
         // addon's other male_*.mdl are 150 MB more, its first-person and vehicles' clips; the swimming is in
-        // male_move.mdl itself, read off the user's copy; and one named for throwing, if there is one)
+        // male_move.mdl itself, read off the user's copy. And male_heavy.mdl, 7 MB: the grenade's aim and throws)
         let mut extra = vec![];
-        let others: Vec<PathBuf> = path.parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| {
-            let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| {
-                let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-                n == "male_guns.mdl" || (n.starts_with("male_") && n.ends_with(".mdl") && ["throw", "gren", "proj"].iter().any(|w| n.contains(w)))
-            }).collect();
-            // (the guns' first)
-            v.sort_by_key(|p| !p.to_string_lossy().to_ascii_lowercase().ends_with("male_guns.mdl"));
-            v
-        }).unwrap_or_default();
+        let others: Vec<PathBuf> = path.parent().map(|d| ["male_guns.mdl", "male_heavy.mdl"].iter().map(|n| d.join(n)).filter(|g| g.is_file()).collect()).unwrap_or_default();
         for g in others {
             match std::fs::read(&g).map_err(|e| e.to_string()).and_then(mdl::Mdl::read) {
                 Ok(x) if x.bones.len() == m.bones.len() => extra.push(x),

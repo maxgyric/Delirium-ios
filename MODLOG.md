@@ -1285,8 +1285,11 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - **Grenades** (Grenade.cs, Fx/DeliriumArc.shader): hold Nade (G), aim with the same finger, let go. Own flight
   (GrenStep: a sphere cast; the drawn way uses the same step), bounces, rolls, fuse 3 s (Menu > Blast), then Blast with
   `hurt`. Hostile men run from one on the ground; the standing ones look at it.
-- **The throw's clip** (GtaGren.cs): found among Grand Theft Gmod's sequences by name and GTA V dictionary, checked by the
-  hand's speed (ReadThrow: arm back, let go), on the main thread (poses can't be read while loading). lib.rs also opens a
-  male_*.mdl named for throwing. No such clip: GrenArms, the sandbox's own throw. **Not seen: the user's addon wasn't at
-  hand, so whether it has a throw is only known from the log line "[Hero] GTA V's throwing clips".**
+- **The throw's clips** (GtaGren.cs): GTA V's weapons@projectile@, in the addon's male_heavy.mdl (lib.rs opens it now beside
+  male_guns.mdl). As weapon_gtg_grenade.lua plays them: pull_pin 0.4 s, aimlive (level / up / down by the camera's pitch),
+  then by the look and the way he goes: over the shoulder (m and h blended: 1 - 1.66858792 (1 - phase), phase from -70 to
+  60 degrees), under the arm from 18 degrees down, forward / back / left / right on the move; leaves the hand at the
+  addon's `fire` times. Standing, the clip has his whole body (GrenFrames before Apply); walking, only the upper one.
+  No male_heavy.mdl: GrenArms, the sandbox's own throw.
+- The clips were seen here: the real GtaGren.cs, Grenade.cs and lib.rs (built for Linux) on the user's own files.
 - Checked: the real C# under mono with the real shaders in the browser, frame by frame. Not run in Unity here.

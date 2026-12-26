@@ -3,8 +3,8 @@
 // smokes a little and goes off after its fuse as the sandbox's blast (Game.Blast), which also hurts here. Hostile men run
 // from it; the others look round at it.
 //
-// The throw is GTA V's out of Grand Theft Gmod when the addon has one (GtaGren.cs), else his arms are turned by hand
-// (GrenArms). A gun in his hands is put away for it and is back after.
+// The pin, the hold and the throws are GTA V's out of Grand Theft Gmod (GtaGren.cs: over the shoulder, under the arm when
+// you look down, others on the move), as the addon plays them; without them his arms are turned by hand (GrenArms). A gun in his hands is put away for it and is back after.
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -33,8 +33,30 @@ public partial class Game
         && !heroSwim && !heroDiving && !diveDoll && !heroNoclip && kcOn == 0;
 
     // the throw's times (s): his arm back to the hand letting go, and all of it
-    float GrenGo => GtaAnim.Throw.Ok ? Mathf.Max(0.06f, (GtaAnim.ThrowGo - GtaAnim.ThrowBack) * GtaAnim.Throw.Dur) : 0.17f;
-    float GrenLen => GtaAnim.Throw.Ok ? Mathf.Clamp((1f - GtaAnim.ThrowBack) * GtaAnim.Throw.Dur, GrenGo + 0.3f, GrenGo + 0.65f) : 0.64f;
+    float GrenGo => grSet != null ? grSet.Fire : 0.17f;
+    float GrenLen => grSet != null ? grSet.Done + 0.12f : 0.64f; // (done as the addon has it; up out of his stance over it)
+    GtaAnim.ThrowSet grSet;      // GTA V's throw, picked as he lets go (null: the sandbox's own)
+    float grUp, grLiveT, grStand; // how steep; the live hold's clock; 1 standing still (his whole body's the clip's)
+    GtaAnim.Frame[] grA, grB;
+    bool grPosed;
+
+    // how far up he looks, as the addon has it: level at 0 (from 18 degrees down), steep at 1 (60 up)
+    float GrenUp => Mathf.Clamp01(1f - 1.66858792f * (1f - Mathf.Clamp01((-hCamPitch + 70f) / 130f)));
+
+    void GrenPick()
+    {
+        grSet = null;
+        if (!GtaAnim.GrenOk) return;
+        grUp = GrenUp;
+        Vector3 v = new Vector3(heroVel.x, 0f, heroVel.z);
+        if (-hCamPitch <= -18f && GtaAnim.GrenUnder.Ok) grSet = GtaAnim.GrenUnder;
+        else if (v.magnitude > 0.5f)
+        {
+            float a = Vector3.SignedAngle(Quaternion.Euler(0f, hCamYaw, 0f) * Vector3.forward, v, Vector3.up); // (+ to his right)
+            grSet = GtaAnim.GrenMove[Mathf.Abs(a) <= 45f ? 0 : Mathf.Abs(a) >= 135f ? 1 : a < 0f ? 2 : 3];
+        }
+        if (grSet == null || !grSet.Ok) grSet = GtaAnim.GrenOver;
+    }
 
     void GrenPress(int finger, Vector2 at)
     {
@@ -47,7 +69,8 @@ public partial class Game
     {
         if (grPhase != 0 || !CanThrow || Time.time < grNext) return;
         grPhase = 1;
-        grT = 0f;
+        grT = grLiveT = 0f;
+        grSet = null;
         grLet = grGone = false;
         grAimWas = heroAim;
         mel = null;
@@ -66,7 +89,6 @@ public partial class Game
     // (each frame, after the hero's own)
     void GrenadeUpdate(float dt)
     {
-        GtaAnim.ThrowPick(); // (once, when the clips are in)
         if (Input.GetKeyDown(KeyCode.G)) { grKey = true; GrenBegin(); }
         if (!Input.GetKey(KeyCode.G)) grKey = false;
         if (grPhase != 0 && (!CanThrow && kcOn == 0)) GrenStop();
@@ -78,7 +100,7 @@ public partial class Game
             if (grPhase == 1)
             {
                 if (hGrenId == kNone && !grKey) grLet = true;
-                if (grLet && grT >= 0.24f) { grPhase = 2; grT = 0f; }
+                if (grLet && grT >= 0.24f) { grPhase = 2; grT = 0f; GrenPick(); }
             }
             else
             {
@@ -101,7 +123,7 @@ public partial class Game
         }
     }
 
-    Transform GrenHand => hero.Body.Bone(GtaAnim.Throw.Ok && GtaAnim.ThrowLeft ? "LeftHand" : "RightHand");
+    Transform GrenHand => hero.Body.Bone("RightHand");
 
     Vector3 GrenAt()
     {
@@ -264,23 +286,66 @@ public partial class Game
     }
 
     // ------------------------------------------------------------------ his arms
-    // (HeroPose, after the clips and the gun's aim) the throw on his upper body; his legs go on as they were
+    // how much of him the throw has
+    float GrenWeight => grPhase == 0 ? 0f : grPhase == 1 ? Ease(0f, 0.22f, grT) : 1f - Ease(GrenLen - (grSet != null ? 0.38f : 0.25f), GrenLen, grT);
+
+    // (HeroPose, first) this frame's pose out of GTA V's clips into grA; standing, his whole body goes with it
+    void GrenFrames(GtaAnim.Frame[] his)
+    {
+        grPosed = false;
+        if (grPhase == 0 || !GtaAnim.GrenOk) return;
+        if (grA == null) { grA = new GtaAnim.Frame[Mannequin.BoneCount]; grB = new GtaAnim.Frame[Mannequin.BoneCount]; }
+        float dt = Time.deltaTime, w = GrenWeight;
+        grStand = Mathf.MoveTowards(grPhase == 1 && grT < 0.02f ? 0f : grStand, new Vector3(heroVel.x, 0f, heroVel.z).magnitude < 0.4f && heroGround ? 1f : 0f, dt / 0.2f);
+        if (grPhase == 1 || grT < 0.1f)
+        {
+            // the pin, then held live
+            if (grPhase == 1) grLiveT += dt;
+            float pin = GtaAnim.GrenPin.Dur, live = Ease(pin - 0.12f, pin + 0.13f, grLiveT);
+            if (!GrenLivePose(grA)) return;
+            if (live < 1f && GtaAnim.Pose(GtaAnim.GrenPin, Mathf.Clamp01(grLiveT / pin), grB)) GtaAnim.Blend(grA, grB, 1f - live);
+        }
+        if (grPhase == 2 && grSet != null)
+        {
+            // (into the throw over a tenth of a second)
+            var into = grT < 0.1f ? grB : grA;
+            var c = grSet.C[0];
+            if (!GtaAnim.Pose(c, Mathf.Clamp01(grT / c.Dur), into)) return;
+            if (grUp > 0.01f && grSet.C[1] != c)
+            {
+                if (grC == null) grC = new GtaAnim.Frame[Mannequin.BoneCount];
+                if (GtaAnim.Pose(grSet.C[1], Mathf.Clamp01(grT / grSet.C[1].Dur), grC)) GtaAnim.Blend(into, grC, grUp);
+            }
+            if (grT < 0.1f) GtaAnim.Blend(grA, grB, Ease(0f, 0.1f, grT));
+        }
+        grPosed = true;
+        if (grStand > 0f) GtaAnim.Blend(his, grA, w * grStand);
+    }
+    GtaAnim.Frame[] grC;
+
+    // held live: level blended to up or down with where he looks
+    bool GrenLivePose(GtaAnim.Frame[] into)
+    {
+        var c = GtaAnim.GrenLive[0];
+        if (!GtaAnim.Pose(c, Mathf.Repeat(grLiveT / c.Dur, 1f), into)) return false;
+        float up = -hCamPitch, k = up > 0f ? Mathf.Clamp01(up / 60f) : Mathf.Clamp01(-up / 70f);
+        var d = GtaAnim.GrenLive[up > 0f ? 1 : 2];
+        if (k > 0.01f && d.Ok)
+        {
+            if (grC == null) grC = new GtaAnim.Frame[Mannequin.BoneCount];
+            if (GtaAnim.Pose(d, Mathf.Repeat(grLiveT / d.Dur, 1f), grC)) GtaAnim.Blend(into, grC, k);
+        }
+        return true;
+    }
+
+    // (HeroPose, after the clips and the gun's aim) the throw on his upper body; walking, his legs go on as they were
     void GrenPose(Mannequin body)
     {
         if (grPhase == 0) return;
-        float w = grPhase == 1 ? Ease(0f, 0.22f, grT) : 1f - Ease(GrenLen - 0.27f, GrenLen, grT);
-        var c = GtaAnim.Throw;
-        if (c.Ok)
-        {
-            float back = GtaAnim.ThrowBack, ph = grPhase == 1 ? Mathf.Lerp(Mathf.Max(0f, back - 0.3f / c.Dur), back, Ease(0f, 0.3f, grT)) : Mathf.Min(back + grT / c.Dur, 1f);
-            if (GtaAnim.Pose(c, ph, fB))
-            {
-                foreach (int i in upperBones)
-                    if (i >= 0) body.Bones[i].rotation = Quaternion.Slerp(body.Bones[i].rotation, body.World(fB, i, heroYaw), w);
-                return;
-            }
-        }
-        GrenArms(body, w);
+        float w = GrenWeight;
+        if (!grPosed) { GrenArms(body, w); return; }
+        foreach (int i in upperBones)
+            if (i >= 0) body.Bones[i].rotation = Quaternion.Slerp(body.Bones[i].rotation, body.World(grA, i, heroYaw), w);
     }
 
     // the sandbox's own throw: turned from the throwing side and back, then through and over
@@ -398,9 +463,10 @@ public partial class Game
             grArc = new Mesh { name = "grenade's way" };
             grArc.MarkDynamic();
         }
-        // from where he'll let go: over and ahead of his shoulder, not where his hand is now
+        // from where he'll let go (over his shoulder, or low by his side), not where his hand is now
         var way = Quaternion.Euler(0f, hCamYaw, 0f);
-        Vector3 p = heroPos + way * new Vector3(0.22f, 1.78f, 0.38f), v = GrenWay(p), eye = cam.transform.position, last = p, n = Vector3.up;
+        bool under = GtaAnim.GrenOk && -hCamPitch <= -18f && GtaAnim.GrenUnder.Ok;
+        Vector3 p = heroPos + way * (under ? new Vector3(0.53f, 0.38f, 0.44f) : new Vector3(0.24f, 2.0f, 0.30f)), v = GrenWay(p), eye = cam.transform.position, last = p, n = Vector3.up;
         kcV.Clear(); kcC.Clear(); kcU.Clear(); kcI.Clear();
         float gone = 0f, show = Ease(0.05f, 0.25f, grT);
         bool down = false;

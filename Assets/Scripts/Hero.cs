@@ -832,6 +832,7 @@ public partial class Game
         }
         Mp3FadeOut(); // (just up from Max Payne 3's dive: out of its last pose)
         if (heroDiving && diveLandT < 0f) DiveArc(fA, new Vector3(heroVel.x, 0f, heroVel.z), heroVy, Time.deltaTime); // (his flight's arc: head up rising, down falling: HeroDive.cs)
+        GrenFrames(fA); // (a grenade in his hand: Grenade.cs)
         body.Apply(fA, drawPos, heroYaw);
         if (heroDiving) DiveAimArms(); // (the gun on where you look: HeroDive.cs)
         // GTA V's lean into a turn: the faster he goes and the harder he turns, the more (about his feet)
