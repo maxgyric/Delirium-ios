@@ -21,18 +21,18 @@ public partial class Game
     void SlowUpdate(float dt)
     {
         // time goes to its new speed over a quarter of a second
-        if (!paused && holdUntil < 0f && !vrOn && Mathf.Abs(Time.timeScale - speed) > 0.001f)
+        if (!paused && holdUntil < 0f && !vrOn && Mathf.Abs(Time.timeScale - TimeWant) > 0.001f)
         {
-            float t = Mathf.Lerp(Time.timeScale, speed, 1f - Mathf.Exp(-dt * 11f));
-            Time.timeScale = Mathf.Abs(t - speed) < 0.012f ? speed : t;
+            float want = TimeWant, t = Mathf.Lerp(Time.timeScale, want, 1f - Mathf.Exp(-dt * 11f));
+            Time.timeScale = Mathf.Abs(t - want) < 0.012f ? want : t;
         }
-        bool slow = speed < 0.99f && !vrOn;
+        bool slow = TimeWant < 0.99f && !vrOn;
         if (slow != slowWas)
         {
             slowWas = slow;
-            if (slowLook && running) { slowPulse = slow ? 0.001f : 0f; Play(slow ? Sfx.SlowIn : Sfx.SlowOut, cam.transform.position, 0.45f); }
+            if (slowLook && running) { slowPulse = slow ? 0.001f : 0f; Play(slow ? Sfx.SlowIn : Sfx.SlowOut, Ear, 0.45f); }
         }
-        slowK = Mathf.MoveTowards(slowK, slow && slowLook ? Mathf.Clamp01((1f - speed) * 1.5f) : 0f, dt * 2.6f);
+        slowK = Mathf.MoveTowards(slowK, slow && slowLook ? Mathf.Clamp01((1f - TimeWant) * 1.5f) : 0f, dt * 2.6f);
         if (slowPulse > 0f) { slowPulse += dt * 1.7f; if (slowPulse >= 1f) slowPulse = 0f; }
         for (int i = wakes.Count - 1; i >= 0; i--) if (Time.time - wakes[i].Born > 0.3f) wakes.RemoveAt(i);
     }

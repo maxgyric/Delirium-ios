@@ -541,6 +541,8 @@ public partial class Game
         if (bf != blastFire) { blastFire = bf; PlayerPrefs.SetInt(kPrefBlastFire, bf ? 1 : 0); }
         blastRadius = Slide("Radius", blastRadius, 2f, 12f, " m");
         blastSpeed = Slide("Throw", blastSpeed, 4f, 40f, " m/s");
+        float gf = Slide("Grenade's fuse", grenFuse, 1f, 6f, " s");
+        if (Mathf.Abs(gf - grenFuse) > 0.01f) { grenFuse = gf; PlayerPrefs.SetFloat(kPrefFuse, gf); }
 
         Head("Impact tests");
         var owner = m.Body.transform;

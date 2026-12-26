@@ -7,7 +7,7 @@ using UnityEngine;
 
 public partial class Game
 {
-    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Splash, Case, Ping, Scrape, SlowIn, SlowOut, Count }
+    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Splash, Case, Ping, Scrape, SlowIn, SlowOut, Bullet, Pin, Clunk, Count }
 
     AudioClip[] sfx;
     AudioSource[] voices;
@@ -38,6 +38,9 @@ public partial class Game
         sfx[(int)Sfx.Ping] = Ring("ping", rng, 0.5f, new[] { 1250f, 2310f, 3720f, 5480f, 7900f }, 0.11f, 0.8f);
         sfx[(int)Sfx.Scrape] = Ring("scrape", rng, 0.24f, new[] { 910f, 1730f, 2890f, 4410f }, 0.12f, 0f, 0.9f);
         sfx[(int)Sfx.SlowIn] = Sweep("slow in", rng, 0.75f, 330f, 46f);
+        sfx[(int)Sfx.Bullet] = Flyby("bullet", rng, 1.45f);
+        sfx[(int)Sfx.Pin] = Ring("pin", rng, 0.16f, new[] { 2650f, 4380f, 7120f }, 0.03f, 0.9f);
+        sfx[(int)Sfx.Clunk] = Ring("clunk", rng, 0.24f, new[] { 640f, 1180f, 2060f, 3350f }, 0.035f, 1.3f);
         sfx[(int)Sfx.SlowOut] = Sweep("slow out", rng, 0.4f, 60f, 300f);
         // (the spurt you gave: Resources/BloodSquirt.wav; else a made-up one)
         sfx[(int)Sfx.Squirt] = Resources.Load<AudioClip>("BloodSquirt") ?? Squirt("squirt", rng, 0.3f);
@@ -139,6 +142,27 @@ public partial class Game
         return clip;
     }
 
+    // A bullet ridden: a low rush with a turning flutter in it, rising a little till it's there.
+    static AudioClip Flyby(string name, System.Random rng, float seconds)
+    {
+        int n = (int)(seconds * kRate);
+        var data = new float[n];
+        float low = 0f, low2 = 0f, phase = 0f, turn = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float k = i / (float)n, hz = Mathf.Lerp(72f, 128f, k * k);
+            phase += 2f * Mathf.PI * hz / kRate;
+            turn += 2f * Mathf.PI * Mathf.Lerp(13f, 24f, k) / kRate;
+            low += (0.05f + 0.12f * k) * ((float)(rng.NextDouble() * 2.0 - 1.0) - low);
+            low2 += 0.35f * (low - low2);
+            float env = Mathf.Clamp01(k * 14f) * Mathf.Clamp01((1f - k) * 22f) * Mathf.Lerp(0.55f, 1f, k);
+            data[i] = Mathf.Clamp((low2 * 1.9f * (0.72f + 0.28f * Mathf.Sin(turn)) + Mathf.Sin(phase) * 0.16f + Mathf.Sin(phase * 1.503f) * 0.07f) * env, -0.95f, 0.95f);
+        }
+        var clip = AudioClip.Create(name, n, 1, kRate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
     // Air: soft noise swelling and fading.
     static AudioClip Whoosh(string name, System.Random rng, float seconds)
     {
@@ -160,7 +184,7 @@ public partial class Game
     {
         if (what == Sfx.Land) FxLanded(at, loud); // (the dust of it: FxDust.cs)
         if (sfx == null || cam == null || volume <= 0f) return;
-        float far = Vector3.Distance(cam.transform.position, at);
+        float far = Vector3.Distance(Ear, at);
         float v = volume * loud / (1f + far * 0.09f);
         if (v < 0.01f) return;
         var s = voices[voice];

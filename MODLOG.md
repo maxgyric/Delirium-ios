@@ -1272,3 +1272,21 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - Trees stood on the floor's corners (the ring they're placed in starts at 50 m, the corner is at 56): kept off.
 - Checked as before: the real C# under mono, the real shaders in the browser, frame by frame. The bike there is a box on a
   made-up path: its real slip numbers are to be seen on the phone. cargo couldn't fetch here: CI is lib.rs' first build.
+
+## The bullet's camera and grenades (26 Dec 2026)
+- **The bullet's camera** (FxKillCam.cs, Fx/DeliriumBulletAir.shader), after Max Payne 3's: a hero's shot that's going to hit
+  is held back (KcTake in Fire); time drops to 0.05, the camera goes from beside the muzzle to behind the bullet, the hit
+  itself (blood, reaction, damage) happens as it gets there (KcStrike), then 1.35 s on him at up to 0.42. Its clock is real
+  time. TimeWant replaces `speed` wherever time is set (SlowUpdate, Hold). Settings > Impact: Off, Killing shots, Every hit
+  (unlimited health: no killing shots, so only Every hit shows it). A tap skips. Not in VR, on the bike, through a wall.
+- The hero's camera is worked out as ever and kept; the bullet's is put in at the end of LateUpdate and taken out first
+  thing in Update (KcSwap), so aiming and the gun's way never see it.
+- Under 1.3 m there's no ride, only the look at him. An automatic: 2.6 s between two.
+- **Grenades** (Grenade.cs, Fx/DeliriumArc.shader): hold Nade (G), aim with the same finger, let go. Own flight
+  (GrenStep: a sphere cast; the drawn way uses the same step), bounces, rolls, fuse 3 s (Menu > Blast), then Blast with
+  `hurt`. Hostile men run from one on the ground; the standing ones look at it.
+- **The throw's clip** (GtaGren.cs): found among Grand Theft Gmod's sequences by name and GTA V dictionary, checked by the
+  hand's speed (ReadThrow: arm back, let go), on the main thread (poses can't be read while loading). lib.rs also opens a
+  male_*.mdl named for throwing. No such clip: GrenArms, the sandbox's own throw. **Not seen: the user's addon wasn't at
+  hand, so whether it has a throw is only known from the log line "[Hero] GTA V's throwing clips".**
+- Checked: the real C# under mono with the real shaders in the browser, frame by frame. Not run in Unity here.

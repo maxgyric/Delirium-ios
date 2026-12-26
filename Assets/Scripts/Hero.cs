@@ -376,7 +376,7 @@ public partial class Game
         else Walk(dt);
         bool fists = kGuns[weapon % kGuns.Length].Fists;
         if (fists) heroAim = false;
-        bool firing = hFireId != kNone || Input.GetKey(KeyCode.F);
+        bool firing = (hFireId != kNone || Input.GetKey(KeyCode.F)) && grPhase == 0;
         if (fists && MeleeReady && !vrOn)
         {
             // GTA V's melee (Grand Theft Gmod's): a blow a press, the next pressed during one chains on
@@ -888,6 +888,7 @@ public partial class Game
                 }
             }
         }
+        GrenPose(body); // (a grenade in his hand: Grenade.cs)
         if (hHand)
         {
             hHandT += Time.deltaTime;
@@ -913,15 +914,15 @@ public partial class Game
     void HeroCamera()
     {
         if (hero == null) return;
-        if (gunModel != null && !gunModel.activeSelf) gunModel.SetActive(true); // off the bike: back in his hand
+        if (gunModel != null && gunModel.activeSelf != (grPhase == 0)) gunModel.SetActive(grPhase == 0); // off the bike, a grenade thrown: back in his hand
         GunInHand();
         float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
         bool onFeet = heroMode == 0 && !hero.Rising;
         bool aiming = heroAim && onFeet;
         float sp = onFeet ? new Vector3(heroVel.x, 0f, heroVel.z).magnitude : 0f;
-        hcDist = Mathf.SmoothDamp(hcDist, aiming ? 1.75f : 3.3f + Mathf.InverseLerp(2f, 7f, sp) * 0.8f, ref hcDistV, aiming ? 0.12f : 0.4f, Mathf.Infinity, dt);
-        camSide = Mathf.SmoothDamp(camSide, aiming ? 0.55f : 0.2f, ref camSideV, 0.12f, Mathf.Infinity, dt);
-        camHigh = Mathf.SmoothDamp(camHigh, aiming ? 1.55f : 1.4f, ref camHighV, 0.15f, Mathf.Infinity, dt);
+        hcDist = Mathf.SmoothDamp(hcDist, grPhase != 0 && onFeet ? 2.1f : aiming ? 1.75f : 3.3f + Mathf.InverseLerp(2f, 7f, sp) * 0.8f, ref hcDistV, aiming ? 0.12f : 0.4f, Mathf.Infinity, dt);
+        camSide = Mathf.SmoothDamp(camSide, grPhase != 0 && onFeet ? 0.85f : aiming ? 0.55f : 0.2f, ref camSideV, 0.12f, Mathf.Infinity, dt);
+        camHigh = Mathf.SmoothDamp(camHigh, grPhase != 0 && onFeet ? 1.85f : aiming ? 1.55f : 1.4f, ref camHighV, 0.15f, Mathf.Infinity, dt);
         // behind him by itself: on the move, a moment after you last turned it (not when he runs at you)
         if (onFeet && !aiming && !riding && sp > 1f && Time.unscaledTime - hLookAt > 1.2f && !climbing)
         {
@@ -1035,6 +1036,7 @@ public partial class Game
 
     void Fire()
     {
+        if (kcOn != 0) return; // (the last one's still on its way: FxKillCam.cs)
         var gun = kGuns[weapon % kGuns.Length];
         heroNextFire = Time.time + gun.Between;
         var ray = new Ray(cam.transform.position, cam.transform.forward);
@@ -1050,6 +1052,7 @@ public partial class Game
         float kick = gun.Pellets ? 1f : gun.Name == "sniper" ? 1.1f : gun.Name == "deagle" ? 0.75f : gun.Name == "ak47" ? 0.5f : gun.Name == "smg" ? 0.28f : 0.4f;
         Kick(cam.transform.position, 0.12f + 0.24f * kick, 10f);
         KickPush(cam.transform.up * 0.8f - cam.transform.forward + cam.transform.right * UnityEngine.Random.Range(-0.4f, 0.4f), 0.55f * kick);
+        if (KcTake(m, ray, gun, muzzle)) return; // (followed to him: it strikes when it gets there)
         Missed(ray, m);
         if (m == null || m.Rising) return;
         var owner = m.Body.transform;
@@ -1235,6 +1238,7 @@ public partial class Game
         if (!Has(hSprintId)) hSprintId = kNone;
         if (!Has(hDragId)) hDragId = kNone;
         if (!Has(hFireId)) hFireId = kNone;
+        if (!Has(hGrenId)) hGrenId = kNone;
         if (!Has(hJumpId)) hJumpId = kNone;
         if (!Has(hDownId)) hDownId = kNone;
         if (!Has(radialFinger)) radialFinger = -99;
@@ -1245,11 +1249,17 @@ public partial class Game
         {
             if (f.Began && !OverUi(f.Screen))
             {
-                if (RadialTap(f.Pos, f.Id, w, h)) { } // the VRChat avatar's Expressions button and its wheel
+                if (kcOn != 0 && Vector2.Distance(f.Pos, PadL(w, h)) >= kStickR + 45f)
+                {
+                    // (the bullet's camera: a tap skips it; the trigger stays the trigger)
+                    if (Vector2.Distance(f.Pos, BtnFire(w, h)) < kBtnR + 6f) hFireId = f.Id; else KcTap();
+                }
+                else if (RadialTap(f.Pos, f.Id, w, h)) { } // the VRChat avatar's Expressions button and its wheel
                 else if (useTarget != null && Vector2.Distance(f.Pos, BtnUse(w, h)) < kBtnR + 6f) UseNow(); // a map's button, a door
                 else if (BikeTap(f.Pos, f.Id, w, h)) { } // Ride, Off (Gas and Brake are Jump's and Sprint's places)
                 else if (Vector2.Distance(f.Pos, BtnJump(w, h)) < kBtnR + 6f) { hJumpReq = true; hJumpId = f.Id; }
                 else if ((GtaAnim.DiveOk || GtaAnim.Mp3Ready) && (heroMode == 0 || diveDoll) && Vector2.Distance(f.Pos, BtnDive(w, h)) < kDiveR + 6f) DivePress(); // (HeroDive.cs)
+                else if (CanThrow && Vector2.Distance(f.Pos, BtnGren(w, h)) < kGrenBtnR + 6f) GrenPress(f.Id, f.Pos); // (Grenade.cs)
                 else if (Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f)
                 {
                     // (fists: Punch is here, on the right; a gun: Aim)
@@ -1274,10 +1284,11 @@ public partial class Game
                 if (v.magnitude > 1f) v = v.normalized;
                 hStick = new Vector2(v.x, -v.y);
             }
-            else if (f.Id == hDragId)
+            else if (f.Id == hDragId || f.Id == hGrenId)
             {
-                Vector2 d = f.Pos - hDragLast;
-                hDragLast = f.Pos;
+                // (the grenade's finger aims as it holds)
+                Vector2 d = f.Pos - (f.Id == hDragId ? hDragLast : hGrenLast);
+                if (f.Id == hDragId) hDragLast = f.Pos; else hGrenLast = f.Pos;
                 hCamYaw += d.x * 0.28f;
                 hCamPitch += d.y * 0.22f;
                 if (d.sqrMagnitude > 0.5f) hLookAt = Time.unscaledTime;
@@ -1354,6 +1365,7 @@ public partial class Game
             Disc(BtnFire(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, 0.6f), "Fire");
             Disc(new Vector2(w * 0.5f, h * 0.5f), 4f, new Color(1f, 1f, 1f, 0.9f)); // where the shot goes
         }
+        GrenGui(w, h);
         RadialGui(w, h);
         string what = hero.Killed ? "dead (Reset)" : hero.Rising ? "getting up" : heroMode == 2 ? "drunk" : heroMode == 1 ? "knocked" : kGuns[weapon % kGuns.Length].Label;
         if (what != "") GUI.Label(new Rect(w * 0.5f - 90f, 60f, 180f, 24f), what, new GUIStyle(chip) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold });

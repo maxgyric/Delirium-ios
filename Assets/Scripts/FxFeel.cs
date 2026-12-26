@@ -18,6 +18,8 @@ public partial class Game
         hitHold = PlayerPrefs.GetInt(kPrefHold, 1) != 0;
         camShake = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefShake, 1f), 0f, 1.5f);
         slowLook = PlayerPrefs.GetInt(kPrefSlowLook, 1) != 0;
+        killCam = Mathf.Clamp(PlayerPrefs.GetInt(kPrefKillCam, 2), 0, 2);
+        grenFuse = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefFuse, 3f), 1f, 6f);
         if (cam != null && cam.GetComponent<CamKick>() == null) cam.gameObject.AddComponent<CamKick>().G = this;
     }
 
@@ -26,15 +28,16 @@ public partial class Game
         PlayerPrefs.SetInt(kPrefHold, hitHold ? 1 : 0);
         PlayerPrefs.SetFloat(kPrefShake, camShake);
         PlayerPrefs.SetInt(kPrefSlowLook, slowLook ? 1 : 0);
+        PlayerPrefs.SetInt(kPrefKillCam, killCam);
         PlayerPrefs.Save();
     }
 
     // how fast time goes for the sounds (a held moment isn't slow motion)
-    float SoundSpeed => holdUntil > 0f ? speed : Time.timeScale;
+    float SoundSpeed => holdUntil > 0f ? TimeWant : Time.timeScale;
 
     void Hold(float seconds)
     {
-        if (!hitHold || vrOn || paused || speed < 0.99f || Time.unscaledTime < holdNext) return;
+        if (!hitHold || vrOn || paused || TimeWant < 0.99f || Time.unscaledTime < holdNext) return;
         holdUntil = Time.unscaledTime + seconds;
         holdNext = holdUntil + 0.12f; // (a flurry isn't a slide show)
         Time.timeScale = 0.04f * speed;
@@ -44,7 +47,7 @@ public partial class Game
     {
         if (holdUntil < 0f) return;
         holdUntil = -1f;
-        Time.timeScale = paused ? 0f : speed;
+        Time.timeScale = paused ? 0f : TimeWant;
     }
 
     // the camera shaken by something at `at` felt within `reach` metres
@@ -124,6 +127,7 @@ public partial class Game
         if (Mathf.Abs(s - camShake) > 0.004f) { camShake = s; FeelSave(); }
         bool sl = Tick(slowLook, "Slow motion's own look");
         if (sl != slowLook) { slowLook = sl; FeelSave(); }
+        KillCamTab(); // (FxKillCam.cs)
         Info("Shots, blows, blasts and falls near you shake the view a little. The aim isn't moved by it.");
     }
 
@@ -164,6 +168,9 @@ public partial class Game
     // ------------------------------------------------------------------ all of it gone (Reset)
     void FxClean()
     {
+        grenades.Clear();
+        GrenStop();     // (Grenade.cs)
+        KcEnd();        // (the bullet's camera: FxKillCam.cs)
         HoldEnd();
         kickT = 0f;
         kickPush = kickPushV = Vector3.zero;

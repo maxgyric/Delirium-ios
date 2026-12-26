@@ -199,6 +199,13 @@ public partial class Mannequin : MonoBehaviour
 
     public static int BoneCount => kJoints.Length;
 
+    /// A bone's place in every pose (-1: no such bone).
+    public static int Joint(string name)
+    {
+        for (int i = 0; i < kJoints.Length; i++) if (kJoints[i].name == name) return i;
+        return -1;
+    }
+
     /// A pose from GtaAnim (the model's space, facing +X) onto the bones: the model's origin at `origin` (his
     /// feet's ground), facing `yaw` degrees; `lift` raises the whole body.
     public void Apply(GtaAnim.Frame[] pose, Vector3 origin, float yaw, float lift = 0f)

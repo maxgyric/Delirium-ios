@@ -173,7 +173,16 @@ public partial class Game
         if (b.Mel != null) { BotMelee(b, t, dt); BotMove(b, dt); return; }
         // (always sprinting when he runs: GTA V's sprint)
         if (GtaAnim.Move.Length > 3 && GtaAnim.Move[3] != null && GtaAnim.Move[3].Ok) run = GtaAnim.Move[3].Speed;
-        if (t != null)
+        if (GrenNear(b.Pos, Mathf.Max(6f, blastRadius), out Vector3 live))
+        {
+            // a grenade at his feet: away from it, as fast as he can (Grenade.cs)
+            Vector3 off = b.Pos - live;
+            off.y = 0f;
+            off = off.sqrMagnitude > 0.01f ? off.normalized : Quaternion.Euler(0f, b.Yaw, 0f) * Vector3.back;
+            want = off * run;
+            faceYaw = Mathf.Atan2(off.x, off.z) * Mathf.Rad2Deg;
+        }
+        else if (t != null)
         {
             Vector3 to = Where(t) - b.Pos;
             to.y = 0f;

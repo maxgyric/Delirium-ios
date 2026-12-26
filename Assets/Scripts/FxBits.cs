@@ -56,9 +56,8 @@ public partial class Game
 
     // turned on a lathe: a profile (radius, along) round +Z, its middle at the origin; from the `inside`-th point on its
     // inside, dark
-    static BitShape BitLathe(Vector2[] p, int inside, Color outer, Color inner, float unused)
+    static BitShape BitLathe(Vector2[] p, int inside, Color outer, Color inner, float unused, int kSides = 10)
     {
-        const int kSides = 10;
         var v = new List<Vector3>(); var n = new List<Vector3>(); var c = new List<Color32>(); var t = new List<int>();
         for (int i = 0; i + 1 < p.Length; i++)
         {

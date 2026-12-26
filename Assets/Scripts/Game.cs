@@ -338,9 +338,9 @@ public partial class Game : MonoBehaviour
 
     // A bullet along `ray` that wasn't for them: whoever it passes close flinches (and dives, with "Dive when shot
     // at", if shot at again soon). Delirium judges how close.
-    void Missed(Ray ray, Man struck)
+    void Missed(Ray ray, Man struck, Gun gun = null)
     {
-        FxBullet(ray, struck); // (its blood, or its impact, and its tracer: Fx.cs)
+        FxBullet(ray, struck, gun); // (its blood, or its impact, and its tracer: Fx.cs)
         // only with "Dive when shot at" on: the near miss's flinch holds an arm and his eyes on where the bullet
         // passed (he "pointed" at the shooter's old place), so it's also let go after a second (Mind)
         if (!dive) return;
@@ -607,6 +607,7 @@ public partial class Game : MonoBehaviour
         HeroBodyBox(); // (the iPhone: his body pushes ragdolls)
         BotBodyBoxes(); // (the hostiles on their clips: ragdolls meet them)
         if (!running || nm == null) return;
+        KcUpdate(); // (the bullet's camera: its clock, its hit: FxKillCam.cs)
         SettingsUpdate();
         FxUpdate();
         AddonsUpdate();
@@ -614,7 +615,7 @@ public partial class Game : MonoBehaviour
         float dt = Time.deltaTime;
         foreach (var m in men) Mind(m, dt);
         EntsUpdate(dt); // (a GMod map's doors, lifts, trains, timers: before the hero, who rides them)
-        if (heroOn) { HeroUpdate(dt); BikeUpdate(dt); }
+        if (heroOn) { HeroUpdate(dt); BikeUpdate(dt); GrenadeUpdate(dt); }
         else Pointer();
         BotsUpdate(dt); // (the hostile men: Bots.cs)
         WaterUpdate(dt); // (floating, splashes: Water.cs)
@@ -890,6 +891,7 @@ public partial class Game : MonoBehaviour
     {
         if (!running || nm == null) return;
         PhysViewGather();
+        if (kcOn != 0 && kcPlaced) KcSwap(true); // (what turns to the eye turns to the bullet's camera)
         FeelUpdate();   // (a held hit, the camera's kick: FxFeel.cs)
         BodyDust(Time.deltaTime);
         AirUpdate(Time.deltaTime); // (the wind, leaves, specks: FxAir.cs)
@@ -924,13 +926,17 @@ public partial class Game : MonoBehaviour
         BurnUpdate(); // (the burning men's flames: FxBurn.cs)
         GunFxUpdate(Time.deltaTime);
         PuffsUpdate(Time.deltaTime);
+        KcSwap(false);
         if (heroOn)
         {
             BikePose();
             HeroPose();
+            GrenadesDraw();
             if (vrOn) VrCamera(); // (the headset's: your head is the camera)
             else if (riding && bikeGo != null) BikeCamera();
             else HeroCamera();
+            GrenArc();
+            KcPlace();
             return;
         }
         if (vrOn) return; // (no hero in VR: you walk about yourself, VR.cs)
@@ -1140,7 +1146,8 @@ public partial class Game : MonoBehaviour
     // boom the men round it thrown (Delirium) and the sound. Those in its fireball (touching it, not just thrown by
     // it from further off) catch fire (FxBurn.cs). Settings > Blast look: Fire, Green, Magenta, or the old plain
     // flash at once.
-    void Blast(Vector3 at)
+    // `hurt`: a grenade's, what it takes from a man beside it (Grenade.cs); 0: only the throw and the landing do
+    void Blast(Vector3 at, float hurt = 0f)
     {
         float radius = blastRadius, speed = blastSpeed, scale = Mathf.Clamp(radius / 8f, 0.3f, 1.5f);
         bool toon = blastLook != 0;
@@ -1158,6 +1165,7 @@ public partial class Game : MonoBehaviour
                 bool burns = blastFire && !m.Killed && InFireball(m, ball, ballR, ballTop);
                 if (Vector3.Distance(m.Body.Hips.position, at) < radius) nm.Explode(m.Body.transform, at, radius, speed);
                 if (burns) Ignite(m);
+                if (hurt > 0f) GrenHurt(m, at, radius, hurt);
             }
             Play(Sfx.Boom, at, 1f);
             Kick(at, 0.95f, 12f + radius * 2f);
@@ -1199,6 +1207,7 @@ public partial class Game : MonoBehaviour
             return;
         }
         uiRects.Clear();
+        if (kcOn != 0) return; // (riding the bullet: nothing over the picture)
         GUI.Box(new Rect(0f, 0f, w, 54f), GUIContent.none, chip); // the top bar's strip
         if (heroOn)
         {
