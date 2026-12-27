@@ -105,7 +105,9 @@ public partial class Game
         if (bDown) VrDrunk();
         bool armed = VrArmed();
         if (vrR != null) vrR.HoldsGun = armed && !vrThird;
-        if (!menuUp && armed && !vrThird && trigR && Time.time >= heroNextFire && (trigRDown || kGuns[weapon % kGuns.Length].Auto)) VrFire();
+        bool vrSwep = kGuns[weapon % kGuns.Length].Swep != null;
+        if (vrSwep) { gwAttack = !menuUp && armed && !vrThird && trigR; gwAlt = !menuUp && armed && !vrThird && trigL && useTarget == null; } // (a GMod weapon: its Lua fires it)
+        else if (!menuUp && armed && !vrThird && trigR && Time.time >= heroNextFire && (trigRDown || kGuns[weapon % kGuns.Length].Auto)) VrFire();
         else if (trigRDown && !armed && useTarget != null) UseNow();
         if (trigL && !vrTrigLWas && useTarget != null) UseNow();
         vrTrigLWas = trigL;

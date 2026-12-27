@@ -522,16 +522,22 @@ public partial class Game
         pokeForce = Slide("Push strength", pokeForce, 10f, 300f, " N s");
 
         Head("Weapon");
-        var all = new string[weaponLabels.Length + kThrowLabels.Length];
-        weaponLabels.CopyTo(all, 0);
-        kThrowLabels.CopyTo(all, weaponLabels.Length);
-        int wpn = Grid(all, 3, heroThrow != 0 ? weaponLabels.Length + heroThrow - 1 : weapon % weapons.Length);
-        if (wpn >= 0 && wpn < weaponLabels.Length) { weapon = wpn; heroThrow = 0; tool = Tool.Shoot; }
-        else if (wpn >= weaponLabels.Length) { weapon = 0; heroThrow = wpn - weaponLabels.Length + 1; GrenStop(); } // (his hands empty for it: Grenade.cs)
+        // the game's own (Garry's Mod's, after them, have their own list below: Gmod/GmodWeapons.cs)
+        int own = kBuiltinGuns > 0 ? Mathf.Min(kBuiltinGuns, weaponLabels.Length) : weaponLabels.Length;
+        var all = new string[own + kThrowLabels.Length];
+        Array.Copy(weaponLabels, all, own);
+        kThrowLabels.CopyTo(all, own);
+        int cur = weapon % weapons.Length;
+        int wpn = Grid(all, 3, heroThrow != 0 ? own + heroThrow - 1 : cur < own ? cur : -1);
+        if (wpn >= 0 && wpn < own) { weapon = wpn; heroThrow = 0; tool = Tool.Shoot; }
+        else if (wpn >= own) { weapon = 0; heroThrow = wpn - own + 1; GrenStop(); } // (his hands empty for it: Grenade.cs)
         if (heroOn) Info(heroThrow != 0 ? "Hold Throw (F), aim with the same finger, let go." : "The hero holds it: Aim, then Fire. Fists: Punch.");
+        GmodWeaponsMenu();
 
         Head("Hostile NPC weapon");
-        int hw = Grid(weaponLabels, 3, hostileWeapon % weapons.Length);
+        var ownLabels = new string[own];
+        Array.Copy(weaponLabels, ownLabels, own);
+        int hw = Grid(ownLabels, 3, hostileWeapon % weapons.Length);
         if (hw >= 0) { hostileWeapon = hw; PlayerPrefs.SetInt(kPrefHostileGun, hw); foreach (var b in bots) BotArm(b, hw); }
         Info("What the hostile men carry (\"+ Hostile\"): fists fight GTA V's way, a gun shoots at you from a distance.");
 

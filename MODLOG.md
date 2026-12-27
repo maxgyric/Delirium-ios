@@ -1324,3 +1324,36 @@ files (default.xex, the three exported files, the archives) are picked by the la
   While one is picked, the right button (Punch's place) is Throw: hold, aim with the same finger, let go; F on a
   keyboard. Nade's button and the G key are gone. A gun picked any other way sets heroThrow back to 0.
 - The first push didn't compile: Molotov.cs's `pools` was FxPools.cs's blood pools' name (CS0102): `firePools` now.
+
+## Garry's Mod weapons (SWEPs) from your addons, their own Lua (27 Dec 2026)
+- **The Lua**: MoonSharp 2.0 (pure C#, an interpreter: no JIT, IL2CPP-safe) vendored in Assets/Plugins/MoonSharp, patched
+  for Garry's Mod's Lua (README.txt lists it): `!= && || !`, `//` and `/* */` comments, `continue`, a goto to a label
+  at its block's end over locals, Closure.DefinedAt, stack overflow as a Lua error, the VM's stacks cropped back after
+  a failed call. Assets/Resources/Gmod/gmod.lua.txt is Garry's Mod's library on the game's "host" functions (`__h`):
+  Vector/Angle/VMatrix/Color, enums, hooks, timers, convars, net (straight to its receiver), sound scripts, entities
+  (Entity/Player/NPC/Weapon/PhysObj metas), FireBullets with its Callback, traces, BlastDamage, util.Effect (an
+  addon's effects run, the engine's mapped), ParticleEmitter, scripted entities, weapons.Register with bases,
+  DEFINE_BASECLASS, CUserCmd/CMoveData for the move hooks (TFA runs its weapons from FinishMove).
+- **Realms**: single player. Autorun runs as the server (autorun/, autorun/server/) then as the client (autorun/,
+  autorun/client/); a class's files run once per side and are merged by where each function was defined. At run
+  time SERVER is true, CLIENT false; a hook, timer or net receiver made by the client's files runs as the client, and
+  the HUD and effects too (TFA's sounds only play with CLIENT false in single player).
+- **Tests** (mono, a host that logs what the Lua asks): M9K's 4 packs, 105 weapons: load in ~0.3 s, fire, reload,
+  iron sights, M79 grenade to BlastDamage, no errors left. TFA (CoolOppo's current base) with TFA Small Arms and the
+  BF4 pack: 38 weapons, fire with their sounds, muzzle particles, penetration, reload (+1 chambered), no errors.
+  ArcCW base loads (no ArcCW weapons to try). The old TFA base's own penetration bug (sets vector_origin.x to a
+  vector) errors as in GMod.
+- **Native** (native/bsp/src/weapon.rs): dgma_extract (lua/ and sound/ to the cache, and _files.txt: what the addon
+  has), dmdl_info (a view model's sequences: activity, length, sound events), dmdl_static (a world model as .glb in
+  the gun's frame: +X barrel, +Y top, grip at the origin, the muzzle found; a prop in Source's axes), dsnd_decode
+  (wav, ADPCM, mp3, ogg: symphonia, pure Rust).
+- **The game** (Gmod/GmodWeapons.cs): the addons read on a thread at start (gmodDir, the mods folder, the app's
+  folder; a .gma unpacked once). Menu > Interact > Weapon: "Garry's Mod weapons", by category. The hero: the gun is
+  always up; Fire = IN_ATTACK, the Aim button is Alt (IN_ATTACK2, held: sights, scopes), Reload under Fire; F, the
+  right mouse button, R on a PC; Quest: right trigger, left trigger Alt. Without the hero, the Shoot tool fires it at
+  the pointer. Bullets: Pick + Delirium's reaction (ShootWeapon on the gun's own row, damage scaled to the bullet's),
+  the world (Physics.Raycast, props pushed); explosions: Blast with the weapon's radius and damage; projectiles and
+  props: GameObjects with their model and a Rigidbody, collisions to PhysicsCollide; sounds: the addon's files,
+  decoded natively; zoom: SetFOV on the camera; ViewPunch/SetEyeAngles on the hero's camera.
+- Checked: C# type-checked (Roslyn, Unity 2021 reference assemblies) with the whole game; Lua run under mono. Not yet
+  seen in Unity: CI's build is the first.

@@ -377,12 +377,23 @@ public partial class Game
         bool fists = kGuns[weapon % kGuns.Length].Fists;
         if (fists) heroAim = false;
         bool firing = (hFireId != kNone || Input.GetKey(KeyCode.F)) && grPhase == 0 && heroThrow == 0; // (a throwable: its own button: Grenade.cs)
-        if (fists && MeleeReady && !vrOn)
+        bool swep = kGuns[weapon % kGuns.Length].Swep != null && heroThrow == 0;
+        if (swep)
+        {
+            // a Garry's Mod weapon: always up (as in GMod), its own Lua fires it (Gmod/GmodWeapons.cs)
+            if (heroMode == 0) heroAim = true;
+            if (!vrOn)
+            {
+                gwAttack = firing;
+                gwAlt = gwAltId != kNone || Input.touchCount == 0 && Input.GetMouseButton(1);
+            }
+        }
+        else if (fists && MeleeReady && !vrOn)
         {
             // GTA V's melee (Grand Theft Gmod's): a blow a press, the next pressed during one chains on
             if (firing && !melWasFiring) MeleePress();
         }
-        else if ((heroAim || fists) && firing && Time.time >= heroNextFire)
+        else if ((heroAim || fists) && firing && Time.time >= heroNextFire && !swep)
         {
             if (fists) Punch();
             else Fire();
@@ -952,7 +963,7 @@ public partial class Game
         cam.transform.SetPositionAndRotation(focus + back * camOut, turn);
         // a touch wider at a sprint, closer in when aiming
         if (camFovBase <= 0f) camFov = camFovBase = cam.fieldOfView;
-        float fov = camFovBase + (onFeet && heroTier == 3 && sp > 5f ? 6f : 0f) - (aiming ? 6f : 0f);
+        float fov = GmodFov(camFovBase + (onFeet && heroTier == 3 && sp > 5f ? 6f : 0f) - (aiming ? 6f : 0f)); // (a GMod weapon's sights, its scope)
         camFov = Mathf.Lerp(camFov, fov, 1f - Mathf.Exp(-5f * dt));
         cam.fieldOfView = camFov;
     }
@@ -1039,6 +1050,7 @@ public partial class Game
     {
         if (kcOn != 0) return; // (the last one's still on its way: FxKillCam.cs)
         var gun = kGuns[weapon % kGuns.Length];
+        if (gun.Swep != null) return; // (its own Lua fires it)
         heroNextFire = Time.time + gun.Between;
         var ray = new Ray(cam.transform.position, cam.transform.forward);
         var m = Pick(ray, out Vector3 point);
@@ -1073,7 +1085,7 @@ public partial class Game
         if (hero == null) return;
         if (gunShown == k)
         {
-            if (gunModel != null) GunAim();
+            if (gunModel != null) { GwDressGun(k); GunAim(); } // (a GMod weapon's model once it's read: GmodWeapons.cs)
             return;
         }
         if (gunModel != null) Destroy(gunModel);
@@ -1097,7 +1109,7 @@ public partial class Game
             matGun = Mat(new Color(0.13f, 0.13f, 0.15f));
             matWood = Mat(new Color(0.45f, 0.27f, 0.13f));
         }
-        gunMuzzle = new Vector3(GunParts(kGuns[k].Name), 0.035f, 0f);
+        gunMuzzle = new Vector3(GunParts(kGuns[k].Swep != null ? kGuns[k].Look : kGuns[k].Name), 0.035f, 0f);
         GunAim();
     }
 
@@ -1239,6 +1251,7 @@ public partial class Game
         if (!Has(hSprintId)) hSprintId = kNone;
         if (!Has(hDragId)) hDragId = kNone;
         if (!Has(hFireId)) hFireId = kNone;
+        if (!Has(gwAltId)) gwAltId = kNone;
         if (!Has(hGrenId)) hGrenId = kNone;
         if (!Has(hJumpId)) hJumpId = kNone;
         if (!Has(hDownId)) hDownId = kNone;
@@ -1263,11 +1276,13 @@ public partial class Game
                 else if (heroThrow != 0 && heroMode == 0 && Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f) { if (CanThrow) GrenPress(f.Id, f.Pos, heroThrow == 2); } // (a grenade or a molotov in the menu: Throw: Grenade.cs)
                 else if (Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f)
                 {
-                    // (fists: Punch is here, on the right; a gun: Aim)
-                    if (heroMode == 0 && kGuns[weapon % kGuns.Length].Fists) hFireId = f.Id;
+                    // (fists: Punch is here, on the right; a gun: Aim; a GMod weapon: Alt, held)
+                    if (heroMode == 0 && kGuns[weapon % kGuns.Length].Swep != null) gwAltId = f.Id;
+                    else if (heroMode == 0 && kGuns[weapon % kGuns.Length].Fists) hFireId = f.Id;
                     else if (heroMode == 0) heroAim = !heroAim;
                 }
                 else if (Vector2.Distance(f.Pos, BtnDrunk(w, h)) < kBtnR + 6f) { if (heroNoclip) hDownId = f.Id; else ToggleDrunk(); }
+                else if (heroMode == 0 && GwTap(f.Pos, f.Id, w, h)) { } // (a GMod weapon's Reload: GmodWeapons.cs)
                 else if ((heroAim || DiveArmed) && Vector2.Distance(f.Pos, BtnFire(w, h)) < kBtnR + 6f) hFireId = f.Id;
                 else if (Vector2.Distance(f.Pos, BtnSprint(w, h)) < kBtnR + 6f) hSprintId = f.Id;
                 else if (Vector2.Distance(f.Pos, PadL(w, h)) < kStickR + 45f) hStickId = f.Id;
@@ -1304,7 +1319,7 @@ public partial class Game
         if (Input.GetKeyDown(KeyCode.N)) ToggleNoclip();
         if (Input.GetKeyDown(KeyCode.E)) { if (riding) BikeOff(false); else if (NearBike()) BikeOn(); }
         // the right mouse button aims (on a phone Unity calls a second finger the right button: not that)
-        if (Input.touchCount == 0 && Input.GetMouseButtonDown(1) && heroMode == 0 && !kGuns[weapon % kGuns.Length].Fists) heroAim = !heroAim;
+        if (Input.touchCount == 0 && Input.GetMouseButtonDown(1) && heroMode == 0 && !kGuns[weapon % kGuns.Length].Fists && kGuns[weapon % kGuns.Length].Swep == null) heroAim = !heroAim;
         bool sprintWas = heroSprint;
         heroSprint = hSprintId != kNone || Input.GetKey(KeyCode.LeftShift);
         if (heroSprint && !sprintWas) sprintPower = Mathf.Min(sprintPower + 0.4f, 1.2f); // a tap
@@ -1354,7 +1369,9 @@ public partial class Game
         Disc(PadL(w, h) + new Vector2(hStick.x, -hStick.y) * kStickR, 30f, knob);
         Disc(BtnSprint(w, h), kBtnR, heroSprint ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Sprint");
         Disc(BtnJump(w, h), kBtnR, heroNoclip && hJumpId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), heroNoclip ? "Up" : "Jump");
-        if (!fists) Disc(BtnAim(w, h), kBtnR, heroAim ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Aim");
+        bool swepGui = kGuns[weapon % kGuns.Length].Swep != null && heroThrow == 0;
+        if (swepGui) Disc(BtnAim(w, h), kBtnR, gwAlt ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Alt"); // (a GMod weapon's second attack)
+        else if (!fists) Disc(BtnAim(w, h), kBtnR, heroAim ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Aim");
         if (fists && heroMode == 0 && heroThrow == 0) Disc(BtnAim(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, hFireId != kNone ? 0.85f : 0.6f), "Punch");
         if (useTarget != null && !riding) Disc(BtnUse(w, h), kBtnR, new Color(1f, 0.85f, 0.3f, 0.7f), "Use");
         if (heroNoclip) Disc(BtnDrunk(w, h), kBtnR, hDownId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Down");
@@ -1367,6 +1384,7 @@ public partial class Game
             Disc(new Vector2(w * 0.5f, h * 0.5f), 4f, new Color(1f, 1f, 1f, 0.9f)); // where the shot goes
         }
         GrenGui(w, h);
+        if (swepGui) GmodWeaponsGui(w, h); // (its clip, Reload: GmodWeapons.cs)
         RadialGui(w, h);
         string what = hero.Killed ? "dead (Reset)" : hero.Rising ? "getting up" : heroMode == 2 ? "drunk" : heroMode == 1 ? "knocked" : heroThrow != 0 ? kThrowLabels[heroThrow - 1] : kGuns[weapon % kGuns.Length].Label;
         if (what != "") GUI.Label(new Rect(w * 0.5f - 90f, 60f, 180f, 24f), what, new GUIStyle(chip) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold });

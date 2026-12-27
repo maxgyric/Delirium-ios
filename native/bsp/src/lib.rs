@@ -13,6 +13,7 @@ pub mod sky;
 pub mod studio;
 pub mod vpk;
 pub mod vtf;
+pub mod weapon;
 
 use bsp::{Map, V3};
 use std::ffi::{CStr, c_char};
@@ -628,5 +629,91 @@ pub unsafe extern "C" fn dbsp_error(out: *mut u8, cap: i32) -> i32 {
             *out.add(n) = 0;
         }
     }
+    n as i32
+}
+
+// ---- Garry's Mod weapons (weapon.rs; GmodLua.cs and GmodWeapons.cs) ----
+
+fn c_text(p: *const c_char) -> Option<String> { if p.is_null() { None } else { unsafe { CStr::from_ptr(p) }.to_str().ok().map(str::to_owned) } }
+fn c_roots(p: *const c_char) -> Vec<std::path::PathBuf> { c_text(p).unwrap_or_default().split('|').filter(|s| !s.is_empty()).map(std::path::PathBuf::from).collect() }
+fn c_out(text: &str, out: *mut u8, cap: i32) -> i32 {
+    let b = text.as_bytes();
+    let n = b.len().min((cap.max(1) - 1) as usize);
+    if !out.is_null() && cap > 0 {
+        unsafe {
+            std::ptr::copy_nonoverlapping(b.as_ptr(), out, n);
+            *out.add(n) = 0;
+        }
+    }
+    b.len().min(i32::MAX as usize) as i32
+}
+
+/// An addon's files under `prefixes` ("lua/|sound/") written below `out_dir`: how many, or -1 (dbsp_error says why).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dgma_extract(gma: *const c_char, prefixes: *const c_char, out_dir: *const c_char) -> i32 {
+    let (Some(g), Some(o)) = (c_text(gma), c_text(out_dir)) else { return -1 };
+    let pre = c_text(prefixes).unwrap_or_default();
+    let list: Vec<&str> = pre.split('|').filter(|s| !s.is_empty()).collect();
+    match std::panic::catch_unwind(|| weapon::extract(std::path::Path::new(&g), &list, std::path::Path::new(&o))) {
+        Ok(Ok(n)) => n as i32,
+        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1 }
+        Err(_) => -1,
+    }
+}
+
+/// What a model says of itself (weapon::info's lines) into `out`: the text's whole length (call again with more
+/// room if it's `cap` or more), or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dmdl_info(spec: *const c_char, roots: *const c_char, out: *mut u8, cap: i32) -> i32 {
+    let Some(s) = c_text(spec) else { return -1 };
+    let r = c_roots(roots);
+    match std::panic::catch_unwind(|| weapon::info(&s, &r)) {
+        Ok(Ok(t)) => c_out(&t, out, cap),
+        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1 }
+        Err(_) => -1,
+    }
+}
+
+/// A model as a static .glb: `gun` non-null (the muzzle attachment's name, may be empty) in a gun's frame, null in
+/// Source's. 0 (dbsp_error: its line, "... muzzle x y z size ..."), or -1 (dbsp_error says why).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dmdl_static(spec: *const c_char, glb: *const c_char, roots: *const c_char, max_side: i32, gun: *const c_char) -> i32 {
+    let (Some(s), Some(g)) = (c_text(spec), c_text(glb)) else { return -1 };
+    let r = c_roots(roots);
+    let m = c_text(gun);
+    match std::panic::catch_unwind(|| weapon::convert_static(&s, &g, &r, max_side.clamp(16, 4096) as usize, m.as_deref())) {
+        Ok(Ok(t)) => { *ERR.lock().unwrap() = t; 0 }
+        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1 }
+        Err(_) => { *ERR.lock().unwrap() = "the model reader failed (a bug: tell Claude which model)".into(); -1 }
+    }
+}
+
+static PCM: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+
+/// A sound file decoded (kept till dsnd_pcm takes it): its frames, `info` [channels, rate]; or -1 (dbsp_error).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dsnd_decode(path: *const c_char, info: *mut i32) -> i32 {
+    let Some(p) = c_text(path) else { return -1 };
+    let ext = p.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match std::panic::catch_unwind(|| std::fs::read(&p).map_err(|e| format!("{p}: {e}")).and_then(|b| weapon::decode_sound(b, &ext))) {
+        Ok(Ok((ch, rate, pcm))) => {
+            let frames = pcm.len() / ch.max(1) as usize;
+            if !info.is_null() { unsafe { *info = ch as i32; *info.add(1) = rate as i32; } }
+            *PCM.lock().unwrap() = pcm;
+            frames as i32
+        }
+        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1 }
+        Err(_) => -1,
+    }
+}
+
+/// The last decoded sound's samples into `out` (`cap` of them): how many.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dsnd_pcm(out: *mut i16, cap: i32) -> i32 {
+    let mut pcm = PCM.lock().unwrap();
+    let n = pcm.len().min(cap.max(0) as usize);
+    if !out.is_null() { unsafe { std::ptr::copy_nonoverlapping(pcm.as_ptr(), out, n); } }
+    pcm.clear();
+    pcm.shrink_to_fit();
     n as i32
 }

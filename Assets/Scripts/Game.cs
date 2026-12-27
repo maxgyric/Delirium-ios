@@ -303,9 +303,17 @@ public partial class Game : MonoBehaviour
         public bool Long, Pellets;      // held as a rifle; a shotgun's fan
         public int AimClip;             // GtaAnim.Aim's (-1: none, his fists)
         public bool Fists => Set == null;
-        public bool Auto => Between > 0f && Between < 0.2f; // fires for as long as it's held (SMG, AK-47)
+        public bool Auto => Swep != null ? AutoFire : Between > 0f && Between < 0.2f; // fires for as long as it's held (SMG, AK-47)
+        // a Garry's Mod weapon (Gmod/GmodWeapons.cs): its class, its addon's category, its models; its own Lua fires it
+        public string Swep, Category, WorldModel, ViewModel, MuzzleName, Look; // (Look: the game's own gun it's drawn as till its model's read)
+        public int ClipSize;
+        public bool AutoFire, Prepared;
+        public volatile bool Ready;
+        public string ModelGlb, ModelLine;
+        public List<GwSeq> Seqs;
+        public GameObject ModelGo;
     }
-    static readonly Gun[] kGuns =
+    static Gun[] kGuns =
     {
         new Gun { Name = "fists", Label = "Fists", AimClip = -1 },
         new Gun { Name = "pistol", Label = "Pistol", Set = "PISTOL_WEAPON", Push = 16f, Row = "25:1:300:17:0.5:50", Between = 0.28f, Damage = 25f, AimClip = 0 },
@@ -463,6 +471,7 @@ public partial class Game : MonoBehaviour
             weaponLabels[i] = kGuns[i].Label;
         }
         LoadGuns();
+        GmodWeaponsStart(); // your addons' weapons read in the background (Gmod/GmodWeapons.cs)
         DeliriumRagdolls.SandboxFloor = 0f; // the ground's top: a floor under the level's triangles
         DeliriumRagdolls.SandboxBind = (Transform owner, Transform bone, out Matrix4x4 bind) =>
         {
@@ -586,6 +595,7 @@ public partial class Game : MonoBehaviour
     void ResetAll()
     {
         Drop();
+        GmodWeaponsReset(); // (the GMod weapons' rockets, props: gone)
         DiveEnd();
         DiveDollStop();
         foreach (var b in bots) BotReset(b);
@@ -617,6 +627,7 @@ public partial class Game : MonoBehaviour
         EntsUpdate(dt); // (a GMod map's doors, lifts, trains, timers: before the hero, who rides them)
         if (heroOn) { HeroUpdate(dt); BikeUpdate(dt); GrenadeUpdate(dt); }
         else Pointer();
+        GmodWeaponsUpdate(); // (Garry's Mod's weapons: their Lua, after the buttons: Gmod/GmodWeapons.cs)
         MoloUpdate(); // (the molotovs' fires: who's in them catches fire: Molotov.cs)
         BotsUpdate(dt); // (the hostile men: Bots.cs)
         WaterUpdate(dt); // (floating, splashes: Water.cs)
@@ -1050,7 +1061,7 @@ public partial class Game : MonoBehaviour
                 sel = men.IndexOf(man);
                 Use(man, ray, point);
                 var g = kGuns[weapon % kGuns.Length];
-                if (tool == Tool.Shoot && g.Auto) { spraying = true; sprayNext = Time.time + g.Between; }
+                if (tool == Tool.Shoot && g.Auto && g.Swep == null) { spraying = true; sprayNext = Time.time + g.Between; }
             }
             else orbiting = true;
             lastPointer = pos;
@@ -1122,6 +1133,7 @@ public partial class Game : MonoBehaviour
                 nm.Ragdoll(owner, (flat + Vector3.up * 0.1f) * pokeForce);
                 break;
             case Tool.Shoot:
+                if (kGuns[weapon % kGuns.Length].Swep != null) break; // (its own Lua fires it: GmodWeapons.cs)
                 if (kGuns[weapon % kGuns.Length].Fists)
                 {
                     nm.MeleeHit(owner, point, (flat + Vector3.up * 0.15f) * 75f, cam.transform.position);

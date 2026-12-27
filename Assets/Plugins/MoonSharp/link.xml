@@ -1,0 +1,4 @@
+<!-- MoonSharp (Garry's Mod addons' Lua) finds its library's functions by reflection: kept whole by IL2CPP's stripping -->
+<linker>
+  <assembly fullname="MoonSharp" preserve="all"/>
+</linker>
