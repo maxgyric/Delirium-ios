@@ -567,6 +567,8 @@ namespace Delirium.Ragdoll
         {
             var d = Doll(owner, Vector3.zero, false);
             if (d == null) return false;
+            // (Sandbox: a dead one is only pushed: a shot task on him woke his muscles up again, lying there)
+            if (Corpse(d)) { d.PushAt(d.AimHit(from, aim), aim.normalized * force * ShotForce); return true; }
             d.Shoot(d.AimHit(from, aim), aim, force, set, health);
             return true;
 
@@ -665,7 +667,9 @@ namespace Delirium.Ragdoll
         public bool Explode(Transform owner, Vector3 at, float radius = 5f, float speed = 15f)
         {
             var d = Doll(owner, Vector3.zero, false);
+            bool dead = Corpse(d);
             d?.Run(x => nm_agent_task_explosion(x.agent, x.world, global::Delirium.Ragdoll.Doll.Nm(at), radius, speed * ExplosionForce));
+            if (dead) d.Run(x => nm_agent_task_stop(x.agent)); // (Sandbox: a dead one is thrown, with no reaction after)
             return d != null;
         }
 
@@ -674,6 +678,7 @@ namespace Delirium.Ragdoll
         public bool MeleeHit(Transform owner, Vector3 point, Vector3 impulse, Vector3 attackerHead, bool timid = false)
         {
             var d = Doll(owner, Vector3.zero, false);
+            if (Corpse(d)) { d.PushAt(point, impulse * MeleeForce); return true; } // (Sandbox: a dead one is only pushed)
             d?.Run(x => nm_agent_task_melee_hit(x.agent, x.world, global::Delirium.Ragdoll.Doll.Nm(point), global::Delirium.Ragdoll.Doll.Nm(impulse * MeleeForce), global::Delirium.Ragdoll.Doll.Nm(attackerHead), timid ? 1 : 0));
             return d != null;
         }
@@ -683,8 +688,11 @@ namespace Delirium.Ragdoll
         public bool OnFire(Transform owner, bool burning = true, float health = 200f)
         {
             var d = Doll(owner, Vector3.zero, false);
-            d?.Run(x => burning ? nm_agent_task_on_fire(x.agent, x.world, health) : nm_agent_set_on_fire(x.agent, 0, health));
-            return d != null;
+            if (d == null) return false;
+            // (Sandbox: a dead one doesn't react to his fire; put out with no on-fire task running is nothing to do)
+            if (burning) { if (!Corpse(d)) d.Run(x => nm_agent_task_on_fire(x.agent, x.world, health)); }
+            else if (nm_agent_is_burning(d.agent) == 1) d.Run(x => nm_agent_set_on_fire(x.agent, 0, health));
+            return true;
         }
 
         /// A taser's hit: a current through it for `seconds` (it jolts and locks, the Playroom's), ending by itself; 0
@@ -692,6 +700,7 @@ namespace Delirium.Ragdoll
         public bool Tase(Transform owner, float seconds = 2.5f)
         {
             var d = Doll(owner, Vector3.zero, false);
+            if (Corpse(d) && seconds > 0f) return false; // (Sandbox: no reactions once dead)
             d?.Run(x => nm_agent_tase(x.agent, x.world, seconds));
             return d != null;
         }
@@ -768,6 +777,8 @@ namespace Delirium.Ragdoll
             var d = Doll(owner, Vector3.zero, false);
             if (d == null) return false;
             d.Run(x => nm_agent_set_dead(x.agent, 1));
+            // (the tasks first: a shot's, a blast's or the fire's went on sending their behaviours every step after this)
+            d.Run(x => nm_agent_task_stop(x.agent));
             d.Run(x => nm_msg_send_text(x.agent, x.world, "stopAllBehaviours"));
             d.Run(x => nm_agent_task_relax(x.agent, 0f, -1f));
             return true;
@@ -779,6 +790,8 @@ namespace Delirium.Ragdoll
         {
             var d = Doll(owner, Vector3.zero, false);
             if (d == null) return false;
+            // (Sandbox: a dead one takes no new behaviour, only one being stopped)
+            if (Corpse(d) && !line.Contains("start=false") && !line.StartsWith("stopAllBehaviours")) return false;
             if (nm_msg_send_text(d.agent, d.world, line) >= 0) return true;
             Debug.LogWarning($"[NM] React \"{line}\": {LastError()}");
             return false;
@@ -938,9 +951,16 @@ namespace Delirium.Ragdoll
         bool Task(Transform owner, Func<Doll, int> f)
         {
             var d = Doll(owner, Vector3.zero, false);
+            if (Corpse(d)) return false; // (Sandbox: no reactions once dead)
             d?.Run(f);
             return d != null;
         }
+
+        /// (Sandbox) Dead: shots, blows, blasts and fire only push him (a plain ragdoll till he's reset).
+        static bool Corpse(Doll d) => d != null && nm_agent_is_dead(d.agent) == 1;
+
+        /// (Sandbox) Whether the ragdoll under `owner` is dead in NM (Die, Kill, a killing shot).
+        public bool IsDead(Transform owner) => Corpse(dolls.FirstOrDefault(x => x.Owner == owner));
 
         /// Catching itself as it falls: hands out, then down (the game's catchFall).
         public bool CatchFall(Transform owner) => Task(owner, d => nm_agent_task_catch_fall(d.agent, null));
@@ -1001,6 +1021,7 @@ namespace Delirium.Ragdoll
         public bool HighFall(Transform owner, bool player = false)
         {
             var d = Doll(owner, Vector3.zero, false);
+            if (Corpse(d)) return false;
             d?.Run(x => nm_agent_task_high_fall(x.agent, x.world, null, player ? 1 : 0));
             return d != null;
         }
@@ -1078,7 +1099,7 @@ namespace Delirium.Ragdoll
         public bool NearMiss(Transform owner, Vector3 from, Vector3 dir)
         {
             var d = Doll(owner, Vector3.zero, true);
-            return d != null && nm_agent_near_miss(d.agent, d.world, global::Delirium.Ragdoll.Doll.P(from), global::Delirium.Ragdoll.Doll.Nm(dir)) == 1;
+            return d != null && !Corpse(d) && nm_agent_near_miss(d.agent, d.world, global::Delirium.Ragdoll.Doll.P(from), global::Delirium.Ragdoll.Doll.Nm(dir)) == 1;
         }
 
         /// Something thrown or dropped at it from `at` moving at `vel`: `look` it follows it with its head, `avoid` it
@@ -2151,6 +2172,7 @@ namespace Delirium.Ragdoll
         {
             int part = nm_agent_nearest_part(agent, P(point));
             Plugin.Check(nm_agent_apply_push(agent, P(point), Impulse(dir.normalized * force * Plugin.ShotForce)));
+            if (nm_agent_is_dead(agent) == 1) return; // (Sandbox: dead, the bullet only pushes him)
             Plugin.Check(nm_agent_task_shot(agent, world, set, Math.Max(part, 0), P(point), Nm(dir.normalized), health));
         }
 
@@ -2175,6 +2197,9 @@ namespace Delirium.Ragdoll
             for (int k = 0; k < n; k++)
                 Plugin.Check(nm_agent_apply_impulse(agent, k, P(pos[k]), Impulse(Vector3.Cross(w, pos[k] - com) * mass[k])));
         }
+
+        /// (Sandbox) A push of `impulse` (N s) at `point` on the part nearest it, nothing more.
+        public void PushAt(Vector3 point, Vector3 impulse) => Plugin.Check(nm_agent_apply_push(agent, P(point), Impulse(impulse)));
 
         public void Push(Vector3 impulse)
         {

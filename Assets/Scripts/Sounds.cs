@@ -7,7 +7,7 @@ using UnityEngine;
 
 public partial class Game
 {
-    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Splash, Case, Ping, Scrape, SlowIn, SlowOut, Bullet, Pin, Clunk, Count }
+    enum Sfx { Step, Jump, Land, Impact, Punch, Boom, Pistol, Deagle, Smg, Ak47, Shotgun, Sniper, Squirt, Splash, Case, Ping, Scrape, SlowIn, SlowOut, Bullet, Pin, Clunk, Glass, Fireball, Flick, Count }
 
     AudioClip[] sfx;
     AudioSource[] voices;
@@ -42,6 +42,12 @@ public partial class Game
         sfx[(int)Sfx.Pin] = Ring("pin", rng, 0.16f, new[] { 2650f, 4380f, 7120f }, 0.03f, 0.9f);
         sfx[(int)Sfx.Clunk] = Ring("clunk", rng, 0.24f, new[] { 640f, 1180f, 2060f, 3350f }, 0.035f, 1.3f);
         sfx[(int)Sfx.SlowOut] = Sweep("slow out", rng, 0.4f, 60f, 300f);
+        // a bottle breaking: bright tones that don't fit, gone fast, on a sharp tick and the shards' grit
+        sfx[(int)Sfx.Glass] = Ring("glass", rng, 0.5f, new[] { 2870f, 4330f, 5790f, 7260f, 9130f, 11480f }, 0.07f, 1.6f, 0.35f);
+        // the fuel catching: a soft low whump under a long rush of air
+        sfx[(int)Sfx.Fireball] = Make("fireball", rng, 1.3f, 46f, 0.55f, 1f, 0.42f, 0.10f, 0.16f);
+        // a lighter's wheel to the rag
+        sfx[(int)Sfx.Flick] = Ring("flick", rng, 0.12f, new[] { 3300f, 5150f, 7700f }, 0.012f, 1.8f, 0.5f);
         // (the spurt you gave: Resources/BloodSquirt.wav; else a made-up one)
         sfx[(int)Sfx.Squirt] = Resources.Load<AudioClip>("BloodSquirt") ?? Squirt("squirt", rng, 0.3f);
         var go = new GameObject("Sounds");

@@ -80,11 +80,18 @@ public partial class Game
                 bits[bits.Count - 1] = b;
             }
         // the place
-        if (!FxCanMark(g.collider) || !ScorchReady()) return;
-        float r = FlatRound(at, n, 2.7f * scale);
+        ScorchPlace(at, n, g.collider, 2.7f * scale, look == 2 ? new Color(0.25f, 3.4f, 0.45f) : look == 3 ? new Color(3.4f, 0.35f, 2.3f) : new Color(4.6f, 1.25f, 0.16f));
+    }
+
+    // a scorched mark up to `want` m round there, its cracks glowing `ember` and going out over 10 s, smoking a while
+    // (a blast's; a molotov's: Molotov.cs)
+    void ScorchPlace(Vector3 at, Vector3 n, Collider col, float want, Color ember)
+    {
+        if (!FxCanMark(col) || !ScorchReady()) return;
+        float r = FlatRound(at, n, want);
         if (r < 0.35f) return;
         FxMake();
-        var go = FxMark(scorchMat, at, n, r * 2f, Color.white, g.collider);
+        var go = FxMark(scorchMat, at, n, r * 2f, Color.white, col);
         if (go == null) return;
         go.transform.position = at + n * 0.004f; // (under the bullet marks and the blood that come after)
         var mr = go.GetComponent<MeshRenderer>();
@@ -97,7 +104,7 @@ public partial class Game
         block.SetFloat("_Metal", 0f);
         mr.SetPropertyBlock(block);
         if (burnt.Count >= 6) burnt.RemoveAt(0);
-        burnt.Add(new BurntPlace { G = go, B = block, At = at, N = n, R = r, Born = Time.time, Lit = true, Ember = look == 2 ? new Color(0.25f, 3.4f, 0.45f) : look == 3 ? new Color(3.4f, 0.35f, 2.3f) : new Color(4.6f, 1.25f, 0.16f) });
+        burnt.Add(new BurntPlace { G = go, B = block, At = at, N = n, R = r, Born = Time.time, Lit = true, Ember = ember });
     }
 
     void BlastUpdate()

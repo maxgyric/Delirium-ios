@@ -617,6 +617,7 @@ public partial class Game : MonoBehaviour
         EntsUpdate(dt); // (a GMod map's doors, lifts, trains, timers: before the hero, who rides them)
         if (heroOn) { HeroUpdate(dt); BikeUpdate(dt); GrenadeUpdate(dt); }
         else Pointer();
+        MoloUpdate(); // (the molotovs' fires: who's in them catches fire: Molotov.cs)
         BotsUpdate(dt); // (the hostile men: Bots.cs)
         WaterUpdate(dt); // (floating, splashes: Water.cs)
         SwingsUpdate(dt); // (GTA IV's swingsets: Objects.cs)
@@ -671,21 +672,25 @@ public partial class Game : MonoBehaviour
         {
             // water puts him out (in steam: FxBurn.cs)
             m.FireLeft = 0f;
-            nm.OnFire(owner, false, m.Health);
+            FireOut(m);
             BurnDouse(m);
         }
-        if (m.FireLeft > 0f)
+        if (m.FireLeft > 0f && (m.Killed || st.Dead))
+        {
+            // dead and still alight: the flames burn out on him, but no reaction and no on-fire task (the user: he
+            // went on reacting to the fire after he died)
+            m.FireLeft -= dt;
+        }
+        else if (m.FireLeft > 0f)
         {
             m.FireLeft -= dt;
             if (!Immortal(m)) m.Health = Mathf.Max(m.Health - 12f * dt, 0f);
             if (m.Health <= 0f)
             {
-                nm.OnFire(owner, false, 0f);
-                nm.Kill(owner);
                 m.Killed = true;
-                m.FireLeft = 0f;
+                m.FireLeft = Mathf.Max(m.FireLeft, 1.5f); // (a moment more of flames on him; Die below ends the reaction)
             }
-            else if (m.FireLeft <= 0f) nm.OnFire(owner, false, m.Health);
+            else if (m.FireLeft <= 0f) FireOut(m);
             else if ((m.FireTick -= dt) <= 0f)
             {
                 m.FireTick = 1f;
@@ -779,6 +784,24 @@ public partial class Game : MonoBehaviour
     }
 
     bool Immortal(Man m) => god || (m.Hero && heroImmortal);
+
+    // His fire is out: the on-fire reaction ends there and then (it used to go on, flailing and staggering with no
+    // fire and no damage, till he'd fallen and got up). Standing, he's back on his balance; down, he lies and gets up
+    // as after any fall (Mind). Dead: nothing (Die stopped it all).
+    void FireOut(Man m)
+    {
+        if (m.Body == null) return;
+        var owner = m.Body.transform;
+        var st = nm.State(owner);
+        if (!st.Ragdolled) return;
+        nm.OnFire(owner, false, m.Health);
+        if (m.Killed || st.Dead) return;
+        nm.Stop(owner); // the on-fire task: it sent its behaviours every step
+        nm.React(owner, "stopAllBehaviours");
+        if (!st.Fallen) nm.React(owner, "bodyBalance start=true");
+        else nm.React(owner, "bodyRelax start=true relaxation=60 damping=1");
+        m.Down = Mathf.Min(m.Down, 0.6f); // (lying: a short while still before he gets up)
+    }
 
     // The world hitting him: GTA IV's way of hurting a ragdoll by how hard it's stopped. His centre's speed lost in a
     // frame while touching something (a fall's landing, a wall at speed off the bike, a blast's throw into it): from
@@ -1131,7 +1154,7 @@ public partial class Game : MonoBehaviour
                 break;
             case Tool.Fire:
                 if (m.Killed) break;
-                if (m.FireLeft > 0f) { m.FireLeft = 0f; nm.OnFire(owner, false, m.Health); }
+                if (m.FireLeft > 0f) { m.FireLeft = 0f; FireOut(m); }
                 else { m.FireLeft = 7f; m.FireTick = 1f; nm.OnFire(owner, true, m.Health); }
                 break;
             case Tool.Kill:

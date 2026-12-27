@@ -1293,3 +1293,29 @@ files (default.xex, the three exported files, the archives) are picked by the la
   No male_heavy.mdl: GrenArms, the sandbox's own throw.
 - The clips were seen here: the real GtaGren.cs, Grenade.cs and lib.rs (built for Linux) on the user's own files.
 - Checked: the real C# under mono with the real shaders in the browser, frame by frame. Not run in Unity here.
+
+## Molotovs; the dead stay dead; fire's reaction ends with the fire (27 Dec 2026)
+- **A dead man shot again came back to life** (lay stiff, never got up): ShootAlong / Shoot ran nm_agent_task_shot on him,
+  and its shot task sent its behaviours every step after Die's stopAllBehaviours (the shotgun's already checked was_dead).
+  The package now treats a dead agent (nm_agent_is_dead) as a corpse: shots and blows (MeleeHit) only push
+  (Doll.PushAt), a blast throws him and its task is stopped at once, and fire, tasers, high falls, near misses, React
+  (but for start=false / stopAllBehaviours) and the Task helpers do nothing. Die stops every task first (nm_agent_task_stop).
+- **Fire after death**: Mind kept calling OnFire(true) on a dead man while FireLeft ran (and the fire task's own
+  update went on with health 0). Dead and alight: the flames burn out on him, no OnFire, no task (Die stopped it).
+- **Fire out, still reacting**: OnFire(false) only told the task it was out; GTA's on-fire task then plays on till he's
+  down and up. Game.FireOut: the task stopped, stopAllBehaviours, then bodyBalance if he's standing, bodyRelax if
+  he's down (Mind gets him up). Water and the Fire tool use it too. OnFire(false) with no task running is now nothing
+  (it threw NM_E_STATE).
+- **Molotov** (Molotov.cs; Grenade.cs's throw, a `Molo` button above Nade, H on a keyboard): no pin, a lighter's flick,
+  the bottle (a lathe, brown glass, the fuel showing, a rag) with its rag's flame (FxBurn's flame) and a dark thread of
+  smoke. It breaks on whatever it meets: glass (Sfx.Glass, shards as Chip bits), a whump (Sfx.Fireball; GTA IV's
+  "MOLOTOV" sound if your audio.rpf has one by that name), a burst of flame, embers and hot smoke. The fuel runs down to the
+  ground and along the throw: 12-22 flames in an oval up to 2.2 m, growing in from where it broke, about 9 s, the edges
+  out first; embers, drops, black fuel smoke, a glow on the ground; a scorch under it (FxBlast.ScorchPlace, taken out of
+  BlastAfter). On a man: he's alight. In the fire (any of kBurnTouch's bones low in a flame, every 0.2 s): Ignite, the
+  sandbox's own burning (its reaction, its damage, water puts it out). Into water: a splash and a hiss, no fire. The
+  hostile men keep off it (FireNear, with GrenNear).
+- The throw's clips: GtaGren.LoadMolotov looks for GTA V's molotov among the addon's clips (dictionary or name with
+  "molotov"); the log lists what it found ("GTA V's molotov clips: ..."). What it lacks is the grenade's (the times
+  scaled to the clip's length). Not seen here: the user's addon wasn't reachable from this session.
+- Checked: C# syntax (tree-sitter) only; CI's Unity build is the first compile.

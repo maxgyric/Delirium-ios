@@ -38,6 +38,7 @@ public partial class Game
         (Sfx.Impact, null, 0, "BODYFALL_BODY"),
         (Sfx.Punch, "MELEE_COMBAT_JAB", 18, null),          // a fist's hit
         (Sfx.Boom, null, 0, "GRENADE"),
+        (Sfx.Fireball, null, 0, "MOLOTOV"),               // (GTA IV's molotov going up, if it has one by that name)
         (Sfx.Pistol, "W_GLOCK", 10, null),                  // each gun's shot (its near side)
         (Sfx.Deagle, null, 0, "XFADE_GUN_TEST_DESERT"),
         (Sfx.Smg, "W_UZI", 10, null),

@@ -176,7 +176,8 @@ public partial class Game
         float dt = Time.deltaTime, now = Time.time;
         foreach (var m in men)
             if (m.FireLeft > 0f && m.Body != null && !m.Broken && BurnerOf(m) == null) BurnStart(m);
-        if (burners.Count == 0 && burnBits.Count == 0) return;
+        bool molo = MoloLit(); // (molotovs: the rag's flame, the fire on the ground: Molotov.cs)
+        if (burners.Count == 0 && burnBits.Count == 0 && !molo) return;
         if (!BurnMake()) return;
         burnFlames.Clear(); burnDrops.Clear(); burnPuffs.Clear(); burnEmbers.Clear();
         burnV.Clear(); burnU0.Clear(); burnU1.Clear(); burnI.Clear();
@@ -190,6 +191,7 @@ public partial class Game
             if (b.OutT >= 0f) b.OutT += dt;
             if (!BurnMan(b, dt, now)) burners.RemoveAt(i);
         }
+        if (molo) MoloFlames(now);
         BurnBits(now);
         BurnDraw(burnFlames); BurnDraw(burnDrops); BurnDraw(burnPuffs); BurnDraw(burnEmbers);
         BurnDrawGlow();

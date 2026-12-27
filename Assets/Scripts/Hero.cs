@@ -1261,6 +1261,7 @@ public partial class Game
                 else if (Vector2.Distance(f.Pos, BtnJump(w, h)) < kBtnR + 6f) { hJumpReq = true; hJumpId = f.Id; }
                 else if ((GtaAnim.DiveOk || GtaAnim.Mp3Ready) && (heroMode == 0 || diveDoll) && Vector2.Distance(f.Pos, BtnDive(w, h)) < kDiveR + 6f) DivePress(); // (HeroDive.cs)
                 else if (CanThrow && Vector2.Distance(f.Pos, BtnGren(w, h)) < kGrenBtnR + 6f) GrenPress(f.Id, f.Pos); // (Grenade.cs)
+                else if (CanThrow && Vector2.Distance(f.Pos, BtnMolo(w, h)) < kGrenBtnR + 6f) GrenPress(f.Id, f.Pos, true); // (a molotov: Molotov.cs)
                 else if (Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f)
                 {
                     // (fists: Punch is here, on the right; a gun: Aim)

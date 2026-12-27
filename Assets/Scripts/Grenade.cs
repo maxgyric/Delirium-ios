@@ -10,7 +10,7 @@ using UnityEngine;
 
 public partial class Game
 {
-    class Grenade { public Vector3 P, V, W; public Quaternion Q; public float Age, Smoke, Rang; public bool Down, Seen; }
+    class Grenade { public Vector3 P, V, W; public Quaternion Q; public float Age, Smoke, Rang; public bool Down, Seen, Molo, Smashed; }
     readonly List<Grenade> grenades = new List<Grenade>();
     const string kPrefFuse = "delirium.fuse";
     float grenFuse = 3f;
@@ -18,6 +18,7 @@ public partial class Game
     int grPhase;                 // 0 no, 1 arm back (held), 2 throwing
     float grT, grNext;
     bool grAimWas, grLet, grGone, grKey;
+    bool grMolo;                 // this throw is a molotov (Molotov.cs)
     int hGrenId = kNone;
     Vector2 hGrenLast;
     BitShape grBody, grLever;
@@ -27,6 +28,7 @@ public partial class Game
 
     // under the right thumb's reach, left of Aim
     Vector2 BtnGren(float w, float h) => new Vector2(w - 295f, h - 215f);
+    Vector2 BtnMolo(float w, float h) => new Vector2(w - 300f, h - 293f); // (above Nade)
     const float kGrenBtnR = 32f;
 
     bool CanThrow => heroOn && hero != null && !hero.Killed && !hero.Rising && heroMode == 0 && !vrOn && !riding && !climbing && clAir == null
@@ -43,31 +45,39 @@ public partial class Game
     // how far up he looks, as the addon has it: level at 0 (from 18 degrees down), steep at 1 (60 up)
     float GrenUp => Mathf.Clamp01(1f - 1.66858792f * (1f - Mathf.Clamp01((-hCamPitch + 70f) / 130f)));
 
+    // the clips of this throw: a molotov's own where the addon has them, else the grenade's
+    GtaAnim.Clip GPin => grMolo ? GtaAnim.MoloPin : GtaAnim.GrenPin;
+    GtaAnim.Clip[] GLive => grMolo && GtaAnim.MoloLive[0].Ok ? GtaAnim.MoloLive : GtaAnim.GrenLive;
+    GtaAnim.ThrowSet GOver => grMolo && GtaAnim.MoloOver.Ok ? GtaAnim.MoloOver : GtaAnim.GrenOver;
+    GtaAnim.ThrowSet GUnder => grMolo && GtaAnim.MoloUnder.Ok ? GtaAnim.MoloUnder : GtaAnim.GrenUnder;
+    GtaAnim.ThrowSet GMove(int i) => grMolo && GtaAnim.MoloMove[i].Ok ? GtaAnim.MoloMove[i] : GtaAnim.GrenMove[i];
+
     void GrenPick()
     {
         grSet = null;
         if (!GtaAnim.GrenOk) return;
         grUp = GrenUp;
         Vector3 v = new Vector3(heroVel.x, 0f, heroVel.z);
-        if (-hCamPitch <= -18f && GtaAnim.GrenUnder.Ok) grSet = GtaAnim.GrenUnder;
+        if (-hCamPitch <= -18f && GUnder.Ok) grSet = GUnder;
         else if (v.magnitude > 0.5f)
         {
             float a = Vector3.SignedAngle(Quaternion.Euler(0f, hCamYaw, 0f) * Vector3.forward, v, Vector3.up); // (+ to his right)
-            grSet = GtaAnim.GrenMove[Mathf.Abs(a) <= 45f ? 0 : Mathf.Abs(a) >= 135f ? 1 : a < 0f ? 2 : 3];
+            grSet = GMove(Mathf.Abs(a) <= 45f ? 0 : Mathf.Abs(a) >= 135f ? 1 : a < 0f ? 2 : 3);
         }
-        if (grSet == null || !grSet.Ok) grSet = GtaAnim.GrenOver;
+        if (grSet == null || !grSet.Ok) grSet = GOver;
     }
 
-    void GrenPress(int finger, Vector2 at)
+    void GrenPress(int finger, Vector2 at, bool molo = false)
     {
         hGrenId = finger;
         hGrenLast = at;
-        GrenBegin();
+        GrenBegin(molo);
     }
 
-    void GrenBegin()
+    void GrenBegin(bool molo = false)
     {
         if (grPhase != 0 || !CanThrow || Time.time < grNext) return;
+        grMolo = molo;
         grPhase = 1;
         grT = grLiveT = 0f;
         grSet = null;
@@ -75,7 +85,8 @@ public partial class Game
         grAimWas = heroAim;
         mel = null;
         heroPunchAt = -1f;
-        Play(Sfx.Pin, heroPos + Vector3.up * 1.3f, 0.5f);
+        if (molo) Play(Sfx.Flick, heroPos + Vector3.up * 1.3f, 0.5f); // (a lighter to the rag)
+        else Play(Sfx.Pin, heroPos + Vector3.up * 1.3f, 0.5f);
     }
 
     void GrenStop()
@@ -90,7 +101,8 @@ public partial class Game
     void GrenadeUpdate(float dt)
     {
         if (Input.GetKeyDown(KeyCode.G)) { grKey = true; GrenBegin(); }
-        if (!Input.GetKey(KeyCode.G)) grKey = false;
+        if (Input.GetKeyDown(KeyCode.H)) { grKey = true; GrenBegin(true); }
+        if (!Input.GetKey(grMolo ? KeyCode.H : KeyCode.G)) grKey = false;
         if (grPhase != 0 && (!CanThrow && kcOn == 0)) GrenStop();
         if (grPhase != 0)
         {
@@ -112,6 +124,14 @@ public partial class Game
         {
             var g = grenades[i];
             g.Age += dt;
+            if (g.Molo)
+            {
+                // (no fuse: it breaks on what it meets: Molotov.cs)
+                if (g.Smashed || g.Age > 20f || g.P.y < -500f) { grenades.RemoveAt(i); continue; }
+                if (dt > 0f) GrenFly(g, dt);
+                if (g.Smashed) grenades.RemoveAt(i);
+                continue;
+            }
             if (g.Age >= grenFuse)
             {
                 grenades.RemoveAt(i);
@@ -137,10 +157,11 @@ public partial class Game
         grGone = true;
         // (never let go inside a wall his arm's gone through)
         Vector3 chest = heroPos + Vector3.up * 1.35f, at = KcClear(chest, GrenAt(), kGrenR + 0.02f);
-        var g = new Grenade { P = at, V = GrenWay(at), Q = Random.rotationUniform, W = Random.onUnitSphere * 14f };
+        var g = new Grenade { P = at, V = GrenWay(at), Q = Random.rotationUniform, W = Random.onUnitSphere * 14f, Molo = grMolo };
         if (grenades.Count >= 8) grenades.RemoveAt(0);
         grenades.Add(g);
         Play(Sfx.Jump, at, 0.5f); // (the arm's air)
+        if (g.Molo) { g.Q = MoloHeld(); g.W = Random.onUnitSphere * 8f; return; } // (a bottle: no lever)
         // its lever flies off
         BitAdd(BitKind.Chip0, at, g.V * 0.45f + Vector3.up * 1.6f + cam.transform.right * 1.2f + Rnd(0.6f), new Vector3(0.014f, 0.004f, 0.085f), new Color(0.62f, 0.63f, 0.60f, 1f), 12f);
     }
@@ -183,8 +204,10 @@ public partial class Game
 
     void GrenFly(Grenade g, float dt)
     {
-        Vector3 was = g.P;
+        Vector3 was = g.P, wasV = g.V;
         bool hit = GrenStep(ref g.P, ref g.V, dt, out Vector3 n, out float into);
+        if (g.Molo && WaterCrossed(was, g.P, out Vector3 wetAt)) { MoloInWater(g, wetAt); return; }
+        if (hit && g.Molo) { MoloSmash(g, g.P, wasV, n, null); return; } // (glass: it breaks on whatever it meets)
         if (hit)
         {
             Vector3 along = Vector3.ProjectOnPlane(g.V, n);
@@ -203,10 +226,11 @@ public partial class Game
             g.Down = true;
             if (!g.Seen) { g.Seen = true; GrenSeen(g.P); }
         }
-        else if (g.V.sqrMagnitude > 4f && g.Age > 0.08f) GrenMen(g, was);
+        else if (g.V.sqrMagnitude > 4f && g.Age > 0.08f) { GrenMen(g, was); if (g.Smashed) return; }
         if (WaterCrossed(was, g.P, out Vector3 wet)) { FxWaterShot(wet, 1.3f); Play(Sfx.Splash, wet, 0.5f); g.V *= 0.25f; }
         float w = g.W.magnitude;
         if (w > 0.01f) g.Q = Quaternion.AngleAxis(w * dt * Mathf.Rad2Deg, g.W / w) * g.Q;
+        if (g.Molo) { MoloSmoke(g, dt); return; } // (its rag's flame and smoke: Molotov.cs)
         // the fuse's thread of smoke
         g.Smoke += dt;
         if (g.Smoke > (OnQuest ? 0.08f : 0.035f))
@@ -230,6 +254,7 @@ public partial class Game
                 Vector3 off = g.P - b.position;
                 if (off.sqrMagnitude > 0.17f * 0.17f || Vector3.Dot(off, g.V) > 0f) continue;
                 Vector3 n = off.normalized;
+                if (g.Molo) { MoloSmash(g, g.P, g.V, n, m); return; } // (on him: he's alight)
                 Play(Sfx.Punch, g.P, 0.3f);
                 g.V = Vector3.Reflect(g.V, n) * 0.22f;
                 g.P = was;
@@ -262,7 +287,7 @@ public partial class Game
         foreach (var g in grenades)
         {
             float d = (g.P - p).sqrMagnitude;
-            if (!g.Down || d > best) continue;
+            if (g.Molo || !g.Down || d > best) continue;
             best = d;
             at = g.P;
             any = true;
@@ -301,9 +326,10 @@ public partial class Game
         {
             // the pin, then held live
             if (grPhase == 1) grLiveT += dt;
-            float pin = GtaAnim.GrenPin.Dur, live = Ease(pin - 0.12f, pin + 0.13f, grLiveT);
+            var pinC = GPin; // (a molotov has none: straight to holding it live)
+            float pin = pinC.Ok ? pinC.Dur : 0f, live = pinC.Ok ? Ease(pin - 0.12f, pin + 0.13f, grLiveT) : 1f;
             if (!GrenLivePose(grA)) return;
-            if (live < 1f && GtaAnim.Pose(GtaAnim.GrenPin, Mathf.Clamp01(grLiveT / pin), grB)) GtaAnim.Blend(grA, grB, 1f - live);
+            if (live < 1f && GtaAnim.Pose(pinC, Mathf.Clamp01(grLiveT / pin), grB)) GtaAnim.Blend(grA, grB, 1f - live);
         }
         if (grPhase == 2 && grSet != null)
         {
@@ -326,10 +352,11 @@ public partial class Game
     // held live: level blended to up or down with where he looks
     bool GrenLivePose(GtaAnim.Frame[] into)
     {
-        var c = GtaAnim.GrenLive[0];
+        var lives = GLive;
+        var c = lives[0];
         if (!GtaAnim.Pose(c, Mathf.Repeat(grLiveT / c.Dur, 1f), into)) return false;
         float up = -hCamPitch, k = up > 0f ? Mathf.Clamp01(up / 60f) : Mathf.Clamp01(-up / 70f);
-        var d = GtaAnim.GrenLive[up > 0f ? 1 : 2];
+        var d = lives[up > 0f ? 1 : 2];
         if (k > 0.01f && d.Ok)
         {
             if (grC == null) grC = new GtaAnim.Frame[Mannequin.BoneCount];
@@ -433,8 +460,13 @@ public partial class Game
         if ((grenades.Count == 0 && !inHand) || !GrenReady()) return;
         kcV.Clear(); kcN.Clear(); kcC.Clear(); kcI.Clear();
         var asIs = new Color(1f, 1f, 1f, 0f);
-        foreach (var g in grenades) KcAdd(grBody, g.P, g.Q, kGrLen, asIs);
-        if (inHand)
+        foreach (var g in grenades)
+        {
+            if (g.Molo) { MoloAdd(g.P, g.Q, 1f); continue; }
+            KcAdd(grBody, g.P, g.Q, kGrLen, asIs);
+        }
+        if (inHand && grMolo) MoloAdd(MoloInHand(), MoloHeld(), Ease(0f, 0.12f, grPhase == 1 ? grT : 1f));
+        else if (inHand)
         {
             var hand = GrenHand;
             Vector3 at = GrenAt(), along = (at - hand.position).normalized, side = Vector3.Cross(along, hero.Body.transform.forward);
@@ -465,7 +497,7 @@ public partial class Game
         }
         // from where he'll let go (over his shoulder, or low by his side), not where his hand is now
         var way = Quaternion.Euler(0f, hCamYaw, 0f);
-        bool under = GtaAnim.GrenOk && -hCamPitch <= -18f && GtaAnim.GrenUnder.Ok;
+        bool under = GtaAnim.GrenOk && -hCamPitch <= -18f && GUnder.Ok;
         Vector3 p = heroPos + way * (under ? new Vector3(0.53f, 0.38f, 0.44f) : new Vector3(0.24f, 2.0f, 0.30f)), v = GrenWay(p), eye = cam.transform.position, last = p, n = Vector3.up;
         kcV.Clear(); kcC.Clear(); kcU.Clear(); kcI.Clear();
         float gone = 0f, show = Ease(0.05f, 0.25f, grT);
@@ -520,6 +552,7 @@ public partial class Game
     void GrenGui(float w, float h)
     {
         if (!CanThrow) return;
-        Disc(BtnGren(w, h), kGrenBtnR, grPhase != 0 ? new Color(0.35f, 0.75f, 1f, 0.6f) : new Color(0.62f, 0.78f, 0.38f, 0.5f), "Nade");
+        Disc(BtnGren(w, h), kGrenBtnR, grPhase != 0 && !grMolo ? new Color(0.35f, 0.75f, 1f, 0.6f) : new Color(0.62f, 0.78f, 0.38f, 0.5f), "Nade");
+        Disc(BtnMolo(w, h), kGrenBtnR, grPhase != 0 && grMolo ? new Color(0.35f, 0.75f, 1f, 0.6f) : new Color(0.92f, 0.52f, 0.20f, 0.5f), "Molo");
     }
 }
