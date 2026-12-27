@@ -13,6 +13,7 @@ pub mod sky;
 pub mod studio;
 pub mod vpk;
 pub mod vtf;
+pub mod viewanim;
 pub mod weapon;
 
 use bsp::{Map, V3};
@@ -745,4 +746,22 @@ pub unsafe extern "C" fn dvtf_rgba(out: *mut u8, cap: i32) -> i32 {
     px.clear();
     px.shrink_to_fit();
     n as i32
+}
+
+/// A view model's arms in its sequence `seq` at `t` seconds (looped when `looped`): for each of ValveBiped's
+/// L_Clavicle, L_UpperArm, L_Forearm, L_Hand, R_Clavicle, R_UpperArm, R_Forearm, R_Hand (and the model's root
+/// last), its place and rotation in the model's space (x y z, quaternion x y z w: Source's, inches), NaN when it
+/// has no such bone. 9 bones x 7 numbers into `out`; the sequence's length in seconds back, or -1 (dbsp_error).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dvm_pose(spec: *const c_char, roots: *const c_char, seq: *const c_char, t: f32, looped: i32, out: *mut f32) -> f32 {
+    let (Some(s), Some(q)) = (c_text(spec), c_text(seq)) else { return -1.0 };
+    let r = c_roots(roots);
+    match std::panic::catch_unwind(|| viewanim::pose(&s, &r, &q, t, looped != 0)) {
+        Ok(Ok((len, v))) => {
+            if !out.is_null() { unsafe { std::ptr::copy_nonoverlapping(v.as_ptr(), out, v.len()); } }
+            len
+        }
+        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1.0 }
+        Err(_) => -1.0,
+    }
 }

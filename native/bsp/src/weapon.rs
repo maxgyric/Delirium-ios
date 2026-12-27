@@ -55,7 +55,7 @@ pub fn extract(gma: &Path, prefixes: &[&str], out_dir: &Path) -> Result<usize, S
 
 /// A model's content: "addon.gma#models/x.mdl", a loose ".../addon/models/x.mdl", or "models/x.mdl" looked for
 /// under `roots` (Garry's Mod's own packs, the mods folder's addons)
-fn open<'a>(spec: &str, roots: &[PathBuf]) -> Result<(String, Content<'a>), String> {
+pub(crate) fn open<'a>(spec: &str, roots: &[PathBuf]) -> Result<(String, Content<'a>), String> {
     let low = spec.replace('\\', "/");
     if let Some((g, p)) = low.split_once('#') {
         let gma = crate::gma::Gma::open(Path::new(g))?;

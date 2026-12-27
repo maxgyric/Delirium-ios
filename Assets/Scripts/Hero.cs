@@ -380,13 +380,15 @@ public partial class Game
         bool swep = kGuns[weapon % kGuns.Length].Swep != null && heroThrow == 0;
         if (swep)
         {
-            // a Garry's Mod weapon: always up (as in GMod), its own Lua fires it (Gmod/GmodWeapons.cs)
-            if (heroMode == 0) heroAim = true;
+            // a Garry's Mod weapon: its own Lua fires it (Gmod/GmodWeapons.cs); in third person he raises it while you
+            // fire or hold Alt, and a moment after, then lowers it and goes where he's going
             if (!vrOn)
             {
                 gwAttack = firing;
                 gwAlt = gwAltId != kNone || Input.touchCount == 0 && Input.GetMouseButton(1); // (Alt: the right mouse button, held while your finger is on it)
             }
+            if (gwAttack || gwAlt) gwRaisedUntil = Time.time + 1.2f;
+            if (heroMode == 0) heroAim = Time.time < gwRaisedUntil;
         }
         else if (fists && MeleeReady && !vrOn)
         {
@@ -461,7 +463,7 @@ public partial class Game
         if (heroAim && GtaAnim.V && GtaAnim.Strafe[0, 0].Ok && !heroSprint) target = Mathf.Min(target, GtaAnim.Strafe[0, 0].Speed * Mathf.Clamp(mag / 0.7f, 0.5f, 1f));
         Vector3 want = wish.sqrMagnitude > 1e-6f ? wish.normalized * target : Vector3.zero;
         if (Time.time < heroSpotUntil) want = Vector3.zero;
-        if (hJumpReq && heroGround && Time.time >= heroSpotUntil && !heroNoclip && TryClimb())
+        if (hJumpReq && heroGround && Time.time >= heroSpotUntil && !heroNoclip && !GwFirstPerson && TryClimb())
         {
             // a ledge he can reach in front of him: GTA V's climb (or vault) instead of a jump
             hJumpReq = false;
@@ -469,7 +471,8 @@ public partial class Game
             return;
         }
         if (hJumpReq) act = null;
-        if (clAir != null) ClimbAir(dt); // off the far side of what he vaulted
+        if (GwFirstPerson && !heroNoclip && clAir == null) GwSourceMove(wish, mag, dt); // (a GMod weapon in first person: Garry's Mod's own walking: Gmod/GmodWeapons.cs)
+        else if (clAir != null) ClimbAir(dt); // off the far side of what he vaulted
         else if (MeleeAct(dt)) { } // GTA V's blow: its own way (HeroMelee.cs)
         else if ((vrOn && !heroNoclip) || !VAct(dt, mag, wish, walk, run))
         {
@@ -533,10 +536,10 @@ public partial class Game
             if (heroMode != 0) return;
         }
         // only on the move: a jump on the spot is no use (the stick pushed, or him still going)
-        if (hJumpReq && heroGround && Time.time >= heroSpotUntil && (mag > 0.2f || heroVel.magnitude > 1f || vrOn))
+        if (hJumpReq && heroGround && Time.time >= heroSpotUntil && (mag > 0.2f || heroVel.magnitude > 1f || vrOn || GwFirstPerson))
         {
             // off the ground, standing or moving (GTA IV's jump on the spot, a clip that held him in place, got in the way)
-            heroVy = 4.7f;
+            heroVy = GwFirstPerson ? 200f * kSrc * 1.04f : 4.7f; // (Garry's Mod's jump: 200 units a second, under his gravity)
             heroGround = false;
             heroAir = 0f;
             heroJumped = true;

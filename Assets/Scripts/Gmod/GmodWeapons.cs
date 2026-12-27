@@ -438,6 +438,7 @@ public partial class Game
         lock (gwModelGma) gwModelGma.Clear();
         lock (gwAddonOf) gwAddonOf.Clear();
         gwBad.Clear();
+        gwDrawKept = null;
         lock (gwFound) gwFound.Clear();
         lock (gwErrs) gwErrs.Clear();
         lock (gwErrsOf) gwErrsOf.Clear();
@@ -577,6 +578,7 @@ public partial class Game
             if (gwWeaponEnt >= 0) { gw.Call("__gmod_holster", gwWeaponEnt); gwWeaponEnt = -1; }
             gwWeaponClass = want;
             gwFov = 0f;
+            gwVmSeq = gwVmIdle = null;
             if (want != null)
             {
                 var r = gw.Call("__gmod_give", want, gwPlayer);
@@ -624,6 +626,16 @@ public partial class Game
         }
         GwEntsMove(dt);
         GwParticlesUpdate(dt);
+        // the draw hooks: each frame while they're quick; heavy ones (an aura of hundreds of beams, a crater's mesh)
+        // every second or third frame, what they drew last drawn again between, so the game keeps its frame rate
+        if (gwDrawSkip > 0 && gwDrawKept != null) { gwDrawSkip--; GwDrawQueue(gwDrawKept, gwDrawKeptN); }
+        else
+        {
+            float t0 = Time.realtimeSinceStartup;
+            gw.Call("__gmod_draw");
+            float ms = (Time.realtimeSinceStartup - t0) * 1000f;
+            gwDrawSkip = ms > 5f ? Mathf.Min(2, Mathf.FloorToInt(ms / 5f)) : 0;
+        }
         GwDrawFlush(); // (what the Lua drew this frame: GmodDraw.cs)
         GwLoopsUpdate();
     }
@@ -682,6 +694,9 @@ public partial class Game
                     int n = dmdl_info(Z(vspec), Z(roots), buf, buf.Length);
                     if (n >= buf.Length) { buf = new byte[n + 1]; n = dmdl_info(Z(vspec), Z(roots), buf, buf.Length); }
                     if (n > 0) gun.Seqs = GwParseSeqs(System.Text.Encoding.UTF8.GetString(buf, 0, Math.Min(n, buf.Length - 1)));
+                    gun.VmSpec = vspec;
+                    gun.VmRoots = roots;
+                    GwVmPreload(gun); // (its sequences read now, on this thread: not in the frame you first look through it)
                 }
             }
             catch (Exception e) { Debug.LogWarning("[GMod] " + e.Message); }
@@ -803,12 +818,62 @@ public partial class Game
 
     // First person with a GMod weapon (Mods > Weapons: on by default): the camera at his eyes, his head hidden, his
     // arms holding the gun up in front (the aim pose), so you see the weapon in his own hands
+    Table gwDrawKept;
+    int gwDrawKeptN, gwDrawSkip;
+    float gwRaisedUntil; // (third person: the weapon up till then)
     int gwFpPrefState = -1; // (read the first time: PlayerPrefs can't be read as the game is made)
     bool gwFpPref { get { if (gwFpPrefState < 0) gwFpPrefState = PlayerPrefs.GetInt("delirium.gmodFirstPerson", 1); return gwFpPrefState == 1; } set { gwFpPrefState = value ? 1 : 0; } }
     bool GwFirstPerson => gwFpPref && heroOn && !vrOn && hero != null && heroMode == 0 && !hero.Rising && !riding && heroThrow == 0 && grPhase == 0
         && kGuns[weapon % kGuns.Length].Swep != null;
+    // Garry's Mod's walking (Source's player movement) in first person: 200 units a second, 400 with Sprint, quick to
+    // start and stop (sv_accelerate 10, sv_friction 8, stopping at 100), little steering in the air (30 units,
+    // sv_airaccelerate 10); he faces where you look and strafes, jumps standing (Hero.cs)
+    void GwSourceMove(Vector3 wish, float mag, float dt)
+    {
+        const float accel = 10f, friction = 8f, airAccel = 10f;
+        float stop = 100f * kSrc, maxWalk = 200f * kSrc, maxRun = 400f * kSrc, airCap = 30f * kSrc;
+        Vector3 v = new Vector3(heroVel.x, 0f, heroVel.z);
+        Vector3 dir = wish.sqrMagnitude > 1e-6f ? wish.normalized : Vector3.zero;
+        float wishSpeed = mag < 0.12f ? 0f : (heroSprint || Input.GetKey(KeyCode.LeftShift) ? maxRun : maxWalk) * Mathf.Clamp01(mag / 0.85f);
+        if (heroGround)
+        {
+            float sp = v.magnitude;
+            if (sp > 0.001f)
+            {
+                float drop = Mathf.Max(sp, stop) * friction * dt;
+                v *= Mathf.Max(sp - drop, 0f) / sp;
+            }
+            float add = wishSpeed - Vector3.Dot(v, dir);
+            if (add > 0f && wishSpeed > 0f) v += dir * Mathf.Min(add, accel * wishSpeed * dt);
+        }
+        else
+        {
+            float ws = Mathf.Min(wishSpeed, airCap);
+            float add = ws - Vector3.Dot(v, dir);
+            if (add > 0f && wishSpeed > 0f) v += dir * Mathf.Min(add, airAccel * wishSpeed * dt);
+        }
+        heroVel = v;
+        heroTier = v.magnitude > maxWalk * 1.1f ? 2 : 1;
+    }
     Transform gwFpHead;
+    float gwFpEyeH;
     Vector3 gwFpHeadScale;
+    // over his feet at his eyes' height (smoothed: no shake from his walk's head bob, as in Garry's Mod), a little
+    // ahead so his own body isn't in view
+    Vector3 GwFpEye(Quaternion turn)
+    {
+        var head = hero.Body.Bone("Head");
+        var root = hero.Body.transform.position;
+        float h = (head != null ? head.position.y - root.y : 1.6f) + 0.07f;
+        if (gwFpEyeFrame != Time.frameCount)
+        {
+            gwFpEyeFrame = Time.frameCount;
+            gwFpEyeH = gwFpEyeH <= 0f ? h : Mathf.Lerp(gwFpEyeH, h, 1f - Mathf.Exp(-6f * Time.unscaledDeltaTime));
+        }
+        Vector3 flat = Vector3.ProjectOnPlane(turn * Vector3.forward, Vector3.up);
+        return root + Vector3.up * gwFpEyeH + (flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.zero) * 0.14f;
+    }
+    int gwFpEyeFrame = -1;
     void GwFirstPersonCamera(Quaternion turn)
     {
         var head = hero != null && hero.Body != null ? hero.Body.Bone("Head") : null;
@@ -824,7 +889,7 @@ public partial class Game
             gwFpHead = head;
             gwFpHeadScale = head.localScale;
         }
-        Vector3 eye = head.position + Vector3.up * 0.07f + turn * Vector3.forward * 0.1f;
+        Vector3 eye = GwFpEye(turn);
         cam.transform.SetPositionAndRotation(eye, turn);
         head.localScale = gwFpHeadScale * 0.001f; // (not inside his own head)
         if (cam.nearClipPlane > 0.03f) cam.nearClipPlane = 0.03f;
@@ -1016,12 +1081,20 @@ public partial class Game
         L.Def("scrh", a => N(gwScrH));
         L.Def("timescale", a => N(gwTimeScale));
         L.Def("hud", a => { if (OnMain) GwHud(a); return Nil; });
-        L.Def("tri", a => { if (OnMain) GwTri(a); return Nil; });
+        L.Def("drawq", a =>
+        {
+            if (!OnMain || a[0].Type != DataType.Table) return Nil;
+            int n = (int)a[1].Number;
+            if (a[2].CastToBool()) { gwDrawKept = a[0].Table; gwDrawKeptN = n; } // (the hooks' drawing: drawn again on frames they skip)
+            GwDrawQueue(a[0].Table, n);
+            return Nil;
+        });
+        L.Def("tri", a => { if (OnMain) GwTri(gwArgs.From(a)); return Nil; });
         L.Def("bones", a => OnMain ? GwBonesRead(L.Lua) : Nil);
-        L.Def("beam", a => { if (OnMain) GwBeam(a); return Nil; });
-        L.Def("sprite", a => { if (OnMain) GwSprite(a); return Nil; });
-        L.Def("quad", a => { if (OnMain) GwQuad(a); return Nil; });
-        L.Def("quad4", a => { if (OnMain) GwQuad4(a); return Nil; });
+        L.Def("beam", a => { if (OnMain) GwBeam(gwArgs.From(a)); return Nil; });
+        L.Def("sprite", a => { if (OnMain) GwSprite(gwArgs.From(a)); return Nil; });
+        L.Def("quad", a => { if (OnMain) GwQuad(gwArgs.From(a)); return Nil; });
+        L.Def("quad4", a => { if (OnMain) GwQuad4(gwArgs.From(a)); return Nil; });
         L.Def("trail", a => { if (OnMain) GwTrail(a); return Nil; });
         L.Def("impact", a => { if (OnMain) GwImpact(a); return Nil; });
         L.Def("notify", a => { note = a[0].CastToString(); return Nil; });
@@ -1465,6 +1538,7 @@ public partial class Game
         foreach (var q in gun.Seqs) if (byAct ? q.Act == what : string.Equals(q.Name, what, StringComparison.OrdinalIgnoreCase)) all.Add(q);
         if (all.Count > 0) pick = all[UnityEngine.Random.Range(0, all.Count)];
         if (pick == null) return byAct ? dflt : 0.5f;
+        if (id == gwWeaponEnt) GwVmPlay(pick.Name, pick.Act); // (first person: his arms play it)
         lock (gwEvents) foreach (var ev in pick.Events) gwEvents.Add((Time.time + ev.at * pick.Dur, id, ev.sound));
         return pick.Dur;
     }

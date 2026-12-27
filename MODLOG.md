@@ -1407,3 +1407,24 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - **First person** with a GMod weapon (on by default, Mods > Weapons): the camera at his eyes, his head hidden, his
   arms in the aim pose with the gun in front.
 - **Mods > Weapons** shows each weapon's first Lua errors, and a weapon base that isn't in your addons.
+
+## GMod weapons, round 4: the lag, third person, GMod's walking, the addon's arm animations (28 Dec 2026)
+- **The lag** (AzureWave's Kamehameha craters): render.* and mesh.* are queued in Lua and handed over once a frame
+  (H.drawq: op, material, numbers; GmodDraw.cs's GwDrawQueue) instead of a call each; mesh vertices are kept flat.
+  The draw hooks (PostDrawTranslucentRenderables...) run in __gmod_draw, timed: when they take over 5 ms they run
+  every second or third frame and their last drawing is drawn again between. azwave_detail defaults to 1. In the
+  test the Kamehameha's frames cost half what they did; the craters' own Lua (hundreds of vertices each, up to 8)
+  is still the heavy part.
+- **Third person**: a GMod weapon was always raised (heroAim on); now he raises it while you fire or hold Alt and
+  1.2 s after, and otherwise walks and turns as with any weapon.
+- **First person walking as Garry's Mod's** (GwSourceMove): 200 units a second, 400 with Sprint, Source's
+  acceleration (10) and friction (8, stopping at 100), 30 units of air control, a jump of 200 units a second from
+  standing, no ledge climbing; he faces where you look and strafes. The camera sits over his feet at his eyes'
+  height (smoothed, no head bob).
+- **The addon's arm animations on his arms** (Gmod/GmodViewArms.cs, native viewanim.rs's dvm_pose with
+  delirium-anim's .mdl reader): the view model's sequence the weapon last played (SendWeaponAnim: draw, idle,
+  fire, reload; idles loop, the others end on the idle) is sampled each frame, its arm bones found by name
+  (ValveBiped's, or the rig's own: r-upperarm, Bip01 L Forearm, v_weapon.Right_Arm, a wrist as the forearm's
+  child), placed at his eyes as GMod draws a view model, and his upper arms and forearms turned along them, so his
+  own hands move as the addon's do. Checked: the Desert Eagle's and MP5's fire and reload move both hands; a view
+  model whose arms are unnamed bones (Bone04...: M9K's AK-47) keeps the aim pose.

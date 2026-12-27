@@ -124,7 +124,54 @@ public partial class Game
         return b;
     }
 
+    static Color32 GwColor(GwArgs a, int i) => new Color32((byte)Mathf.Clamp((float)a[i], 0f, 255f), (byte)Mathf.Clamp((float)a[i + 1], 0f, 255f), (byte)Mathf.Clamp((float)a[i + 2], 0f, 255f), (byte)Mathf.Clamp((float)a[i + 3], 0f, 255f));
     static Color32 GwColor(CallbackArguments a, int i) => new Color32((byte)Mathf.Clamp((float)a[i].Number, 0f, 255f), (byte)Mathf.Clamp((float)a[i + 1].Number, 0f, 255f), (byte)Mathf.Clamp((float)a[i + 2].Number, 0f, 255f), (byte)Mathf.Clamp((float)a[i + 3].Number, 0f, 255f));
+
+    // what a draw call says: its material and numbers (from one call, or from the frame's queue: H.drawq)
+    sealed class GwArgs
+    {
+        public string Mat = "";
+        public int Count;
+        public readonly double[] V = new double[32];
+        public double this[int i] => i < Count ? V[i] : 0.0;
+        public GwArgs From(CallbackArguments a)
+        {
+            Mat = a[0].CastToString() ?? "";
+            Count = Math.Min(a.Count, V.Length);
+            for (int i = 1; i < Count; i++) V[i] = a[i].Type == DataType.Number ? a[i].Number : 0.0;
+            return this;
+        }
+    }
+    readonly GwArgs gwArgs = new GwArgs();
+
+    // the frame's queued drawing, in one call (gmod.lua's render.*: op, material, its numbers; op 1 beam, 2 sprite,
+    // 3 quad, 4 quad of four points, 5 triangle): thousands of calls a frame were the lag
+    static readonly int[] kDrawLen = { 0, 14, 9, 13, 16, 19 }; // (numbers after the material)
+    void GwDrawQueue(Table t, int n)
+    {
+        var a = gwArgs;
+        int k = 1;
+        while (k <= n)
+        {
+            int op = (int)t.Get(k).Number;
+            if (op < 1 || op >= kDrawLen.Length) return;
+            int len = kDrawLen[op];
+            a.Mat = t.Get(k + 1).CastToString() ?? "";
+            a.Count = len + 1;
+            for (int i = 1; i <= len; i++) a.V[i] = t.Get(k + 1 + i).Number;
+            switch (op)
+            {
+                case 1: GwBeam(a); break;
+                case 2: GwSprite(a); break;
+                case 3: GwQuad(a); break;
+                case 4: GwQuad4(a); break;
+                case 5: GwTri(a); break;
+            }
+            k += 2 + len;
+        }
+    }
+
+
 
     void GwAddQuad(GwBatch b, Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Vector2 u0, Vector2 u1, Vector2 u2, Vector2 u3, Color32 c)
     {
@@ -137,14 +184,14 @@ public partial class Game
     }
 
     // render.DrawBeam(start, end, width, u0, u1, color): a strip facing the camera
-    void GwBeam(CallbackArguments a)
+    void GwBeam(GwArgs a)
     {
-        var b = GwBatchOf(a[0].CastToString());
+        var b = GwBatchOf(a.Mat);
         if (b == null || cam == null) return;
-        Vector3 s = FromSrc(a[1].Number, a[2].Number, a[3].Number), e = FromSrc(a[4].Number, a[5].Number, a[6].Number);
-        float w = (float)a[7].Number * kSrc * 0.5f;
-        float w1 = a.Count > 14 && a[14].Type == DataType.Number ? (float)a[14].Number * kSrc * 0.5f : w; // (its width at the far end: a strip's)
-        float u0 = (float)a[8].Number, u1 = (float)a[9].Number;
+        Vector3 s = FromSrc(a[1], a[2], a[3]), e = FromSrc(a[4], a[5], a[6]);
+        float w = (float)a[7] * kSrc * 0.5f;
+        float w1 = a.Count > 14 ? (float)a[14] * kSrc * 0.5f : w; // (its width at the far end: a strip's)
+        float u0 = (float)a[8], u1 = (float)a[9];
         Vector3 along = e - s;
         if (along.sqrMagnitude < 1e-8f) return;
         Vector3 side = Vector3.Cross(along, (s + e) * 0.5f - cam.transform.position).normalized;
@@ -152,46 +199,46 @@ public partial class Game
     }
 
     // render.DrawSprite(pos, w, h, color): facing the camera
-    void GwSprite(CallbackArguments a)
+    void GwSprite(GwArgs a)
     {
-        var b = GwBatchOf(a[0].CastToString());
+        var b = GwBatchOf(a.Mat);
         if (b == null || cam == null) return;
-        Vector3 p = FromSrc(a[1].Number, a[2].Number, a[3].Number);
-        Vector3 r = cam.transform.right * ((float)a[4].Number * kSrc * 0.5f), u = cam.transform.up * ((float)a[5].Number * kSrc * 0.5f);
+        Vector3 p = FromSrc(a[1], a[2], a[3]);
+        Vector3 r = cam.transform.right * ((float)a[4] * kSrc * 0.5f), u = cam.transform.up * ((float)a[5] * kSrc * 0.5f);
         GwAddQuad(b, p - r - u, p - r + u, p + r + u, p + r - u, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0f), GwColor(a, 6));
     }
 
     // render.DrawQuadEasy(pos, normal, w, h, color, rotation)
-    void GwQuad(CallbackArguments a)
+    void GwQuad(GwArgs a)
     {
-        var b = GwBatchOf(a[0].CastToString());
+        var b = GwBatchOf(a.Mat);
         if (b == null) return;
-        Vector3 p = FromSrc(a[1].Number, a[2].Number, a[3].Number);
-        Vector3 n = DirFromSrc(a[4].Number, a[5].Number, a[6].Number).normalized;
+        Vector3 p = FromSrc(a[1], a[2], a[3]);
+        Vector3 n = DirFromSrc(a[4], a[5], a[6]).normalized;
         if (n.sqrMagnitude < 1e-6f) n = Vector3.up;
         // its up: the world's up across the normal (Source's quad), turned by its rotation about the normal
         Vector3 up = Mathf.Abs(Vector3.Dot(n, Vector3.up)) > 0.99f ? Vector3.forward : Vector3.up;
         up = Vector3.ProjectOnPlane(up, n).normalized;
-        up = Quaternion.AngleAxis(-(float)a[13].Number, n) * up;
+        up = Quaternion.AngleAxis(-(float)a[13], n) * up;
         Vector3 right = Vector3.Cross(n, up).normalized;
-        Vector3 r = right * ((float)a[7].Number * kSrc * 0.5f), u = up * ((float)a[8].Number * kSrc * 0.5f);
+        Vector3 r = right * ((float)a[7] * kSrc * 0.5f), u = up * ((float)a[8] * kSrc * 0.5f);
         GwAddQuad(b, p - r - u, p - r + u, p + r + u, p + r - u, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0f), GwColor(a, 9));
     }
 
     // render.DrawQuad(p1, p2, p3, p4, color)
-    void GwQuad4(CallbackArguments a)
+    void GwQuad4(GwArgs a)
     {
-        var b = GwBatchOf(a[0].CastToString());
+        var b = GwBatchOf(a.Mat);
         if (b == null) return;
-        Vector3 p1 = FromSrc(a[1].Number, a[2].Number, a[3].Number), p2 = FromSrc(a[4].Number, a[5].Number, a[6].Number);
-        Vector3 p3 = FromSrc(a[7].Number, a[8].Number, a[9].Number), p4 = FromSrc(a[10].Number, a[11].Number, a[12].Number);
+        Vector3 p1 = FromSrc(a[1], a[2], a[3]), p2 = FromSrc(a[4], a[5], a[6]);
+        Vector3 p3 = FromSrc(a[7], a[8], a[9]), p4 = FromSrc(a[10], a[11], a[12]);
         GwAddQuad(b, p1, p2, p3, p4, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0f), new Vector2(0f, 0f), GwColor(a, 13));
     }
 
     // mesh.*: a triangle as the addon made it (its texture coordinates, its colour)
-    void GwTri(CallbackArguments a)
+    void GwTri(GwArgs a)
     {
-        var b = GwBatchOf(a[0].CastToString());
+        var b = GwBatchOf(a.Mat);
         if (b == null) return;
         int k = b.V.Count;
         if (k > 60000) return;
@@ -199,8 +246,8 @@ public partial class Game
         for (int i = 0; i < 3; i++)
         {
             int o = 1 + i * 5;
-            b.V.Add(FromSrc(a[o].Number, a[o + 1].Number, a[o + 2].Number));
-            b.U.Add(new Vector2((float)a[o + 3].Number, 1f - (float)a[o + 4].Number)); // (Source's v down the texture: Unity's up)
+            b.V.Add(FromSrc(a[o], a[o + 1], a[o + 2]));
+            b.U.Add(new Vector2((float)a[o + 3], 1f - (float)a[o + 4])); // (Source's v down the texture: Unity's up)
             b.C.Add(c);
         }
         b.T.Add(k); b.T.Add(k + 1); b.T.Add(k + 2);

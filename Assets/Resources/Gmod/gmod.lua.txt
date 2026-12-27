@@ -678,6 +678,7 @@ local cvDefaults = {
     sv_cheats = 0, sv_gravity = 600, host_timescale = 1, sbox_godmode = 0, ai_disabled = 0, gmod_physiterations = 4,
     M9KWeaponStrip = 0, M9KDisablePenetration = 0, M9KDynamicRecoil = 1, M9KGasEffect = 1, M9KDefaultClip = -1,
     cl_tfa_ironsights_toggle = 1, cl_tfa_ironsights_resight = 1,
+    azwave_detail = 1, -- (AzureWave's Kamehameha: its middle detail, for a phone)
     M9KDamageMultiplier = 1, M9KUniqueSlots = 1, M9KAmmoDetonation = 1, M9KExplosiveNerveGas = 1, M9KDisableHolster = 1,
 }
 function CreateConVar(name, value, flags, help, lo, hi)
@@ -1015,25 +1016,39 @@ function draw.GetFontHeight(f) local t = fonts[f] return (t and t.size) or 16 en
 local renderMat = ""
 local function rgba(c) if type(c) ~= "table" then return 255, 255, 255, 255 end return c.r or c[1] or 255, c.g or c[2] or 255, c.b or c[3] or 255, c.a or c[4] or 255 end
 function render.SetMaterial(m) renderMat = type(m) == "table" and (m.name or "") or tostring(m or "") end
+-- the frame's drawing queued, handed over once (__gmod_frame's end: H.drawq): op, material, numbers
+local rq, rqn = {}, 0
+local function q(op, n, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19)
+    local k = rqn
+    rq[k + 1], rq[k + 2] = op, renderMat
+    rq[k + 3], rq[k + 4], rq[k + 5], rq[k + 6], rq[k + 7], rq[k + 8], rq[k + 9], rq[k + 10], rq[k + 11] = a1, a2, a3, a4, a5, a6, a7, a8, a9
+    if n > 9 then rq[k + 12], rq[k + 13], rq[k + 14], rq[k + 15] = a10, a11, a12, a13 end
+    if n > 13 then rq[k + 16], rq[k + 17], rq[k + 18], rq[k + 19], rq[k + 20], rq[k + 21] = a14, a15, a16, a17, a18, a19 end
+    rqn = k + 2 + n
+end
+function __gmod_draw_flush(keep)
+    if rqn > 0 or keep then H.drawq(rq, rqn, keep and true or false) end
+    rq, rqn = {}, 0
+end
 function render.DrawBeam(a, b, w, u0, u1, c, w1)
     if not a or not b then return end
     local r, g, bl, al = rgba(c)
-    H.beam(renderMat, a.x, a.y, a.z, b.x, b.y, b.z, w or 1, u0 or 0, u1 or 1, r, g, bl, al, w1 or w or 1)
+    q(1, 14, a.x, a.y, a.z, b.x, b.y, b.z, w or 1, u0 or 0, u1 or 1, r, g, bl, al, w1 or w or 1)
 end
 function render.DrawSprite(p, w, h, c)
     if not p then return end
     local r, g, b, a = rgba(c)
-    H.sprite(renderMat, p.x, p.y, p.z, w or 1, h or w or 1, r, g, b, a)
+    q(2, 9, p.x, p.y, p.z, w or 1, h or w or 1, r, g, b, a)
 end
 function render.DrawQuadEasy(p, n, w, h, c, rot)
     if not p or not n then return end
     local r, g, b, a = rgba(c)
-    H.quad(renderMat, p.x, p.y, p.z, n.x, n.y, n.z, w or 1, h or 1, r, g, b, a, rot or 0)
+    q(3, 13, p.x, p.y, p.z, n.x, n.y, n.z, w or 1, h or 1, r, g, b, a, rot or 0)
 end
 function render.DrawQuad(p1, p2, p3, p4, c)
     if not (p1 and p2 and p3 and p4) then return end
     local r, g, b, a = rgba(c)
-    H.quad4(renderMat, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z, p4.x, p4.y, p4.z, r, g, b, a)
+    q(4, 16, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z, p4.x, p4.y, p4.z, r, g, b, a)
 end
 local beamPts
 function render.StartBeam() beamPts = {} end
@@ -1064,32 +1079,44 @@ function render.SetStencilEnable() end
 -- mesh: what an addon builds itself, vertex by vertex (triangles, quads, strips): drawn as triangles
 MATERIAL_POINTS, MATERIAL_LINES, MATERIAL_TRIANGLES, MATERIAL_TRIANGLE_STRIP, MATERIAL_LINE_STRIP, MATERIAL_LINE_LOOP, MATERIAL_POLYGON, MATERIAL_QUADS = 0, 1, 2, 3, 4, 5, 6, 7
 mesh = {}
-local mverts, mcur, mprim
-function mesh.Begin(a, b) if type(a) == "table" then mprim = b else mprim = a end mverts = {} mcur = { p = Vector(0, 0, 0), u = 0, v = 0, r = 255, g = 255, b = 255, a = 255 } end
-function mesh.Position(p) if mcur then mcur.p = p end end
-function mesh.TexCoord(stage, u, v) if mcur and (stage or 0) == 0 then mcur.u, mcur.v = u or 0, v or 0 end end
-function mesh.Color(r, g, b, a) if mcur then mcur.r, mcur.g, mcur.b, mcur.a = r or 255, g or 255, b or 255, a or 255 end end
+-- (its vertices kept flat, nine numbers each: x y z u v r g b a; a table a vertex was what made big meshes slow)
+local mv, mn, mprim = nil, 0, 0
+local cx, cy, cz, cu, cv, cr, cg, cb, ca = 0, 0, 0, 0, 0, 255, 255, 255, 255
+function mesh.Begin(a, b) if type(a) == "table" then mprim = b else mprim = a end mv, mn = {}, 0 cx, cy, cz, cu, cv, cr, cg, cb, ca = 0, 0, 0, 0, 0, 255, 255, 255, 255 end
+function mesh.Position(p, y, z) if type(p) == "number" then cx, cy, cz = p, y, z elseif p then cx, cy, cz = p.x, p.y, p.z end end
+function mesh.TexCoord(stage, u, v) if (stage or 0) == 0 then cu, cv = u or 0, v or 0 end end
+function mesh.Color(r, g, b, a) cr, cg, cb, ca = r or 255, g or 255, b or 255, a or 255 end
 function mesh.Normal() end
 function mesh.UserData() end
 function mesh.TangentS() end
 function mesh.TangentT() end
 function mesh.Specular() end
-function mesh.VertexCount() return mverts and #mverts or 0 end
-function mesh.AdvanceVertex() if mverts then local c = mcur mverts[#mverts + 1] = { p = c.p, u = c.u, v = c.v, r = c.r, g = c.g, b = c.b, a = c.a } end end
+function mesh.VertexCount() return mn end
+function mesh.AdvanceVertex()
+    if not mv then return end
+    local k = mn * 9
+    mv[k + 1], mv[k + 2], mv[k + 3], mv[k + 4], mv[k + 5], mv[k + 6], mv[k + 7], mv[k + 8], mv[k + 9] = cx, cy, cz, cu, cv, cr, cg, cb, ca
+    mn = mn + 1
+end
 function mesh.Quad(p1, p2, p3, p4, c) render.DrawQuad(p1, p2, p3, p4, c) end
 function mesh.QuadEasy(p, n, w, h, c) render.DrawQuadEasy(p, n, w, h, c) end
-local function tri(a, b, c)
+local function tri3(v, i, j, l) -- (vertex numbers from 0)
+    local a, b, c = i * 9, j * 9, l * 9
+    q(5, 19, v[a + 1], v[a + 2], v[a + 3], v[a + 4], v[a + 5], v[b + 1], v[b + 2], v[b + 3], v[b + 4], v[b + 5],
+        v[c + 1], v[c + 2], v[c + 3], v[c + 4], v[c + 5], v[a + 6], v[a + 7], v[a + 8], v[a + 9])
+end
+local function tri(a, b, c) -- (vertex tables: Mesh():Draw)
     if not (a and b and c) then return end
-    H.tri(renderMat, a.p.x, a.p.y, a.p.z, a.u, a.v, b.p.x, b.p.y, b.p.z, b.u, b.v, c.p.x, c.p.y, c.p.z, c.u, c.v, a.r, a.g, a.b, a.a)
+    q(5, 19, a.p.x, a.p.y, a.p.z, a.u, a.v, b.p.x, b.p.y, b.p.z, b.u, b.v, c.p.x, c.p.y, c.p.z, c.u, c.v, a.r, a.g, a.b, a.a)
 end
 function mesh.End()
-    local v, p = mverts, mprim
-    mverts, mcur = nil, nil
+    local v, n, p = mv, mn, mprim
+    mv, mn = nil, 0
     if not v then return end
-    if p == MATERIAL_TRIANGLES then for i = 1, #v - 2, 3 do tri(v[i], v[i + 1], v[i + 2]) end
-    elseif p == MATERIAL_QUADS then for i = 1, #v - 3, 4 do tri(v[i], v[i + 1], v[i + 2]) tri(v[i], v[i + 2], v[i + 3]) end
-    elseif p == MATERIAL_TRIANGLE_STRIP then for i = 1, #v - 2 do if i % 2 == 1 then tri(v[i], v[i + 1], v[i + 2]) else tri(v[i + 1], v[i], v[i + 2]) end end
-    elseif p == MATERIAL_POLYGON then for i = 2, #v - 1 do tri(v[1], v[i], v[i + 1]) end
+    if p == MATERIAL_TRIANGLES then for i = 0, n - 3, 3 do tri3(v, i, i + 1, i + 2) end
+    elseif p == MATERIAL_QUADS then for i = 0, n - 4, 4 do tri3(v, i, i + 1, i + 2) tri3(v, i, i + 2, i + 3) end
+    elseif p == MATERIAL_TRIANGLE_STRIP then for i = 0, n - 3 do if i % 2 == 0 then tri3(v, i, i + 1, i + 2) else tri3(v, i + 1, i, i + 2) end end
+    elseif p == MATERIAL_POLYGON then for i = 1, n - 2 do tri3(v, 0, i, i + 1) end
     end
 end
 function Mesh() local t = {} t.BuildFromTriangles = function(self, tris) self.tris = tris end t.Draw = function(self)
@@ -2864,7 +2891,13 @@ function __gmod_frame()
             end
         end
     end
-    -- the world's drawing hooks, as the client (beams, auras, marks: what addons draw over the world)
+    runEffects()
+    flushParticles()
+    __gmod_draw_flush(false)
+end
+-- the world's drawing hooks, as the client (beams, auras, marks: what addons draw over the world): called by the
+-- sandbox each frame, or every second or third one when they take long (what they drew then drawn again between)
+function __gmod_draw()
     local lp = LocalPlayer()
     if lp then
         hook.Run("PrePlayerDraw", lp, 0)
@@ -2874,8 +2907,7 @@ function __gmod_frame()
     hook.Run("PreDrawTranslucentRenderables", false, false, false)
     hook.Run("PostDrawTranslucentRenderables", false, false, false)
     hook.Run("PostDrawEffects")
-    runEffects()
-    flushParticles()
+    __gmod_draw_flush(true)
 end
 -- a scripted entity's collision (its physics hit something): PhysicsCollide(data, phys), Touch / StartTouch
 function __gmod_collide(id, otherId, x, y, z, nx, ny, nz, speed, vx, vy, vz)

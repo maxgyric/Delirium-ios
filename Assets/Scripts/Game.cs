@@ -305,6 +305,7 @@ public partial class Game : MonoBehaviour
         public bool Fists => Set == null;
         public bool Auto => Swep != null ? AutoFire : Between > 0f && Between < 0.2f; // fires for as long as it's held (SMG, AK-47)
         // a Garry's Mod weapon (Gmod/GmodWeapons.cs): its class, its addon's category, its models; its own Lua fires it
+        public string VmSpec, VmRoots; // (its view model, for first person's arms: Gmod/GmodViewArms.cs)
         public string Swep, SwepBase, Category, WorldModel, ViewModel, MuzzleName, Look; // (Look: the game's own gun it's drawn as till its model's read)
         public int ClipSize;
         public bool AutoFire, Prepared;
@@ -966,6 +967,7 @@ public partial class Game : MonoBehaviour
             BikePose();
             HeroPose();
             GwBonesApply(); // (a GMod weapon's poses on his bones: Gmod/GmodBones.cs)
+            GwVmArms(); // (first person: his arms as the weapon's view model's: Gmod/GmodViewArms.cs)
             GrenadesDraw();
             if (vrOn) VrCamera(); // (the headset's: your head is the camera)
             else if (riding && bikeGo != null) BikeCamera();
