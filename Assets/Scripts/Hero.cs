@@ -376,7 +376,7 @@ public partial class Game
         else Walk(dt);
         bool fists = kGuns[weapon % kGuns.Length].Fists;
         if (fists) heroAim = false;
-        bool firing = (hFireId != kNone || Input.GetKey(KeyCode.F)) && grPhase == 0;
+        bool firing = (hFireId != kNone || Input.GetKey(KeyCode.F)) && grPhase == 0 && heroThrow == 0; // (a throwable: its own button: Grenade.cs)
         if (fists && MeleeReady && !vrOn)
         {
             // GTA V's melee (Grand Theft Gmod's): a blow a press, the next pressed during one chains on
@@ -1260,8 +1260,7 @@ public partial class Game
                 else if (BikeTap(f.Pos, f.Id, w, h)) { } // Ride, Off (Gas and Brake are Jump's and Sprint's places)
                 else if (Vector2.Distance(f.Pos, BtnJump(w, h)) < kBtnR + 6f) { hJumpReq = true; hJumpId = f.Id; }
                 else if ((GtaAnim.DiveOk || GtaAnim.Mp3Ready) && (heroMode == 0 || diveDoll) && Vector2.Distance(f.Pos, BtnDive(w, h)) < kDiveR + 6f) DivePress(); // (HeroDive.cs)
-                else if (CanThrow && Vector2.Distance(f.Pos, BtnGren(w, h)) < kGrenBtnR + 6f) GrenPress(f.Id, f.Pos); // (Grenade.cs)
-                else if (CanThrow && Vector2.Distance(f.Pos, BtnMolo(w, h)) < kGrenBtnR + 6f) GrenPress(f.Id, f.Pos, true); // (a molotov: Molotov.cs)
+                else if (heroThrow != 0 && heroMode == 0 && Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f) { if (CanThrow) GrenPress(f.Id, f.Pos, heroThrow == 2); } // (a grenade or a molotov in the menu: Throw: Grenade.cs)
                 else if (Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f)
                 {
                     // (fists: Punch is here, on the right; a gun: Aim)
@@ -1356,7 +1355,7 @@ public partial class Game
         Disc(BtnSprint(w, h), kBtnR, heroSprint ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Sprint");
         Disc(BtnJump(w, h), kBtnR, heroNoclip && hJumpId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), heroNoclip ? "Up" : "Jump");
         if (!fists) Disc(BtnAim(w, h), kBtnR, heroAim ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Aim");
-        if (fists && heroMode == 0) Disc(BtnAim(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, hFireId != kNone ? 0.85f : 0.6f), "Punch");
+        if (fists && heroMode == 0 && heroThrow == 0) Disc(BtnAim(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, hFireId != kNone ? 0.85f : 0.6f), "Punch");
         if (useTarget != null && !riding) Disc(BtnUse(w, h), kBtnR, new Color(1f, 0.85f, 0.3f, 0.7f), "Use");
         if (heroNoclip) Disc(BtnDrunk(w, h), kBtnR, hDownId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Down");
         else Disc(BtnDrunk(w, h), kBtnR, heroDrunk ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Drunk");
@@ -1369,7 +1368,7 @@ public partial class Game
         }
         GrenGui(w, h);
         RadialGui(w, h);
-        string what = hero.Killed ? "dead (Reset)" : hero.Rising ? "getting up" : heroMode == 2 ? "drunk" : heroMode == 1 ? "knocked" : kGuns[weapon % kGuns.Length].Label;
+        string what = hero.Killed ? "dead (Reset)" : hero.Rising ? "getting up" : heroMode == 2 ? "drunk" : heroMode == 1 ? "knocked" : heroThrow != 0 ? kThrowLabels[heroThrow - 1] : kGuns[weapon % kGuns.Length].Label;
         if (what != "") GUI.Label(new Rect(w * 0.5f - 90f, 60f, 180f, 24f), what, new GUIStyle(chip) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold });
         HealthBar(w, hero);
     }

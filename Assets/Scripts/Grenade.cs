@@ -19,6 +19,10 @@ public partial class Game
     float grT, grNext;
     bool grAimWas, grLet, grGone, grKey;
     bool grMolo;                 // this throw is a molotov (Molotov.cs)
+    // what the hero has picked in the menu's weapons (Menu.cs): 0 a gun or his fists, 1 grenades, 2 molotovs. Held, his
+    // hands are empty (the fists' weapon) and the right button (Punch's place) is Throw
+    int heroThrow;
+    static readonly string[] kThrowLabels = { "Grenade", "Molotov" };
     int hGrenId = kNone;
     Vector2 hGrenLast;
     BitShape grBody, grLever;
@@ -26,10 +30,6 @@ public partial class Game
     Material grArcMat;
     const float kGrLen = 0.082f * 1.35f;
 
-    // under the right thumb's reach, left of Aim
-    Vector2 BtnGren(float w, float h) => new Vector2(w - 295f, h - 215f);
-    Vector2 BtnMolo(float w, float h) => new Vector2(w - 300f, h - 293f); // (above Nade)
-    const float kGrenBtnR = 32f;
 
     bool CanThrow => heroOn && hero != null && !hero.Killed && !hero.Rising && heroMode == 0 && !vrOn && !riding && !climbing && clAir == null
         && !heroSwim && !heroDiving && !diveDoll && !heroNoclip && kcOn == 0;
@@ -100,9 +100,10 @@ public partial class Game
     // (each frame, after the hero's own)
     void GrenadeUpdate(float dt)
     {
-        if (Input.GetKeyDown(KeyCode.G)) { grKey = true; GrenBegin(); }
-        if (Input.GetKeyDown(KeyCode.H)) { grKey = true; GrenBegin(true); }
-        if (!Input.GetKey(grMolo ? KeyCode.H : KeyCode.G)) grKey = false;
+        if (weapon % kGuns.Length != 0) heroThrow = 0; // (a gun picked some other way: the gun's)
+        // (a keyboard: F, as the gun's Fire, while a grenade or a molotov is the weapon)
+        if (heroThrow != 0 && Input.GetKeyDown(KeyCode.F)) { grKey = true; GrenBegin(heroThrow == 2); }
+        if (!Input.GetKey(KeyCode.F)) grKey = false;
         if (grPhase != 0 && (!CanThrow && kcOn == 0)) GrenStop();
         if (grPhase != 0)
         {
@@ -549,10 +550,10 @@ public partial class Game
         Graphics.DrawMesh(grArc, Matrix4x4.identity, grArcMat, 0, null, 0, null, UnityEngine.Rendering.ShadowCastingMode.Off, false);
     }
 
+    // the right button while a grenade or a molotov is the weapon (Punch's and Aim's place)
     void GrenGui(float w, float h)
     {
-        if (!CanThrow) return;
-        Disc(BtnGren(w, h), kGrenBtnR, grPhase != 0 && !grMolo ? new Color(0.35f, 0.75f, 1f, 0.6f) : new Color(0.62f, 0.78f, 0.38f, 0.5f), "Nade");
-        Disc(BtnMolo(w, h), kGrenBtnR, grPhase != 0 && grMolo ? new Color(0.35f, 0.75f, 1f, 0.6f) : new Color(0.92f, 0.52f, 0.20f, 0.5f), "Molo");
+        if (heroThrow == 0 || heroMode != 0) return;
+        Disc(BtnAim(w, h), kBtnR, grPhase != 0 ? new Color(0.35f, 0.75f, 1f, 0.7f) : heroThrow == 2 ? new Color(0.92f, 0.52f, 0.20f, 0.6f) : new Color(0.62f, 0.78f, 0.38f, 0.6f), "Throw");
     }
 }

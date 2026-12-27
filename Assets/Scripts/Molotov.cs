@@ -12,7 +12,7 @@ public partial class Game
 {
     class Tongue { public Vector3 P; public float Size, Seed, Delay, End, NextLick; }
     class FirePool { public Vector3 At, N; public float R, Born, Life, NextEmber, NextPuff, NextSmoke, NextCatch, NextCrackle; public readonly List<Tongue> T = new List<Tongue>(); }
-    readonly List<FirePool> pools = new List<FirePool>();
+    readonly List<FirePool> firePools = new List<FirePool>();
     const float kMoloLen = 0.27f, kFireLife = 9f;
     BitShape moBottle, moRag;
 
@@ -144,8 +144,8 @@ public partial class Game
             });
         }
         if (p.T.Count == 0) return;
-        if (pools.Count >= 6) pools.RemoveAt(0);
-        pools.Add(p);
+        if (firePools.Count >= 6) firePools.RemoveAt(0);
+        firePools.Add(p);
         ScorchPlace(p.At, p.N, gh.collider, p.R * 0.85f, new Color(2.8f, 0.75f, 0.1f));
     }
 
@@ -162,11 +162,11 @@ public partial class Game
     void MoloUpdate()
     {
         float now = Time.time;
-        for (int i = pools.Count - 1; i >= 0; i--)
+        for (int i = firePools.Count - 1; i >= 0; i--)
         {
-            var p = pools[i];
+            var p = firePools[i];
             float age = now - p.Born;
-            if (age > p.Life + 1.3f) { pools.RemoveAt(i); continue; }
+            if (age > p.Life + 1.3f) { firePools.RemoveAt(i); continue; }
             if (now >= p.NextCrackle)
             {
                 p.NextCrackle = now + Random.Range(0.08f, 0.35f);
@@ -207,7 +207,7 @@ public partial class Game
     {
         at = default;
         float now = Time.time, best = float.MaxValue;
-        foreach (var f in pools)
+        foreach (var f in firePools)
         {
             if (now - f.Born > f.Life - 1f) continue;
             float d = (f.At - p).magnitude - f.R;
@@ -221,7 +221,7 @@ public partial class Game
     // ------------------------------------------------------------------ drawn (BurnUpdate, with the burning men)
     bool MoloLit()
     {
-        if (pools.Count > 0 || (grPhase != 0 && grMolo && !grGone)) return true;
+        if (firePools.Count > 0 || (grPhase != 0 && grMolo && !grGone)) return true;
         foreach (var g in grenades) if (g.Molo) return true;
         return false;
     }
@@ -233,8 +233,8 @@ public partial class Game
             MoloRagFlame(MoloRag(MoloInHand(), MoloHeld()), heroVel, Ease(0.1f, 0.35f, grPhase == 1 ? grT : 1f), now, 0.3f);
         foreach (var g in grenades)
             if (g.Molo && !g.Smashed) MoloRagFlame(MoloRag(g.P, g.Q), g.V, 1f, now, 0.7f);
-        // the pools
-        foreach (var p in pools)
+        // the firePools
+        foreach (var p in firePools)
         {
             float age = now - p.Born, total = 0f, flare = 1f + 0.55f * Mathf.Exp(-age * 2.2f);
             foreach (var t in p.T)

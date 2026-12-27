@@ -1306,7 +1306,7 @@ files (default.xex, the three exported files, the archives) are picked by the la
   down and up. Game.FireOut: the task stopped, stopAllBehaviours, then bodyBalance if he's standing, bodyRelax if
   he's down (Mind gets him up). Water and the Fire tool use it too. OnFire(false) with no task running is now nothing
   (it threw NM_E_STATE).
-- **Molotov** (Molotov.cs; Grenade.cs's throw, a `Molo` button above Nade, H on a keyboard): no pin, a lighter's flick,
+- **Molotov** (Molotov.cs; Grenade.cs's throw): no pin, a lighter's flick,
   the bottle (a lathe, brown glass, the fuel showing, a rag) with its rag's flame (FxBurn's flame) and a dark thread of
   smoke. It breaks on whatever it meets: glass (Sfx.Glass, shards as Chip bits), a whump (Sfx.Fireball; GTA IV's
   "MOLOTOV" sound if your audio.rpf has one by that name), a burst of flame, embers and hot smoke. The fuel runs down to the
@@ -1319,3 +1319,8 @@ files (default.xex, the three exported files, the archives) are picked by the la
   "molotov"); the log lists what it found ("GTA V's molotov clips: ..."). What it lacks is the grenade's (the times
   scaled to the clip's length). Not seen here: the user's addon wasn't reachable from this session.
 - Checked: C# syntax (tree-sitter) only; CI's Unity build is the first compile.
+- The user: no grenade or molotov buttons on the screen; they're weapons in the menu's list. Menu > Interact > Weapon now
+  lists Grenade and Molotov after the guns (Game.heroThrow: 1, 2; the weapon itself goes to fists, his hands empty).
+  While one is picked, the right button (Punch's place) is Throw: hold, aim with the same finger, let go; F on a
+  keyboard. Nade's button and the G key are gone. A gun picked any other way sets heroThrow back to 0.
+- The first push didn't compile: Molotov.cs's `pools` was FxPools.cs's blood pools' name (CS0102): `firePools` now.

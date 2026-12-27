@@ -169,7 +169,7 @@ public partial class Game
     void FxClean()
     {
         grenades.Clear();
-        pools.Clear();  // (the molotovs' fires: Molotov.cs)
+        firePools.Clear();  // (the molotovs' fires: Molotov.cs)
         GrenStop();     // (Grenade.cs)
         KcEnd();        // (the bullet's camera: FxKillCam.cs)
         HoldEnd();

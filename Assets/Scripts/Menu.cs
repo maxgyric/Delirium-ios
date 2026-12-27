@@ -522,9 +522,13 @@ public partial class Game
         pokeForce = Slide("Push strength", pokeForce, 10f, 300f, " N s");
 
         Head("Weapon");
-        int wpn = Grid(weaponLabels, 3, weapon % weapons.Length);
-        if (wpn >= 0) { weapon = wpn; tool = Tool.Shoot; }
-        if (heroOn) Info("The hero holds it: Aim, then Fire. Fists: Punch.");
+        var all = new string[weaponLabels.Length + kThrowLabels.Length];
+        weaponLabels.CopyTo(all, 0);
+        kThrowLabels.CopyTo(all, weaponLabels.Length);
+        int wpn = Grid(all, 3, heroThrow != 0 ? weaponLabels.Length + heroThrow - 1 : weapon % weapons.Length);
+        if (wpn >= 0 && wpn < weaponLabels.Length) { weapon = wpn; heroThrow = 0; tool = Tool.Shoot; }
+        else if (wpn >= weaponLabels.Length) { weapon = 0; heroThrow = wpn - weaponLabels.Length + 1; GrenStop(); } // (his hands empty for it: Grenade.cs)
+        if (heroOn) Info(heroThrow != 0 ? "Hold Throw (F), aim with the same finger, let go." : "The hero holds it: Aim, then Fire. Fists: Punch.");
 
         Head("Hostile NPC weapon");
         int hw = Grid(weaponLabels, 3, hostileWeapon % weapons.Length);
