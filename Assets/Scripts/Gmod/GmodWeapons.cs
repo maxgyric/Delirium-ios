@@ -150,7 +150,7 @@ public partial class Game
         if (gwState != 0) return;
         gwMainThread = Thread.CurrentThread.ManagedThreadId;
         Script.GlobalOptions.Platform = new MoonSharp.Interpreter.Platforms.LimitedPlatformAccessor(); // (MoonSharp's setup here, on the main thread)
-        var lib = Resources.Load<TextAsset>("Gmod/gmod");
+        var lib = Resources.Load<TextAsset>("Gmod/gmod.lua") ?? Resources.Load<TextAsset>("Gmod/gmod"); // (Resources/Gmod/gmod.lua.txt: its name keeps ".lua", only ".txt" goes)
         if (lib == null) { gwState = 3; gwNote = "no Garry's Mod library in the build"; return; }
         string text = lib.text;
         var roots = GwSearchRoots();

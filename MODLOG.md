@@ -1383,3 +1383,6 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - **Controls**: Models is Mods, with a third tab, Weapons: the addons' weapons with their spawn-menu icons
   (materials/entities/<class>.png) and names, Take it. The hero's Aim button with a GMod weapon toggles its right button
   held (sights, scopes); TFA's sights set to hold. Interact > Weapon just says where they are.
+- **Fix (27 Dec, night)**: the GMod library never loaded on a device: Resources.Load("Gmod/gmod") for
+  Resources/Gmod/gmod.lua.txt, whose resource name is "gmod.lua" (Unity drops only ".txt"). The tests read the file
+  itself, so they never saw it. Now "Gmod/gmod.lua".
