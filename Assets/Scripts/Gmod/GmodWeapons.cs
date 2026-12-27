@@ -86,6 +86,7 @@ public partial class Game
     readonly Dictionary<string, string> gwAddonOf = new Dictionary<string, string>(); // an unpacked folder -> its .gma
     readonly List<string> gwFound = new List<string>();                 // what was found: each addon and what came of it (Mods > Weapons)
     readonly List<string> gwErrs = new List<string>();                  // the Lua's first errors, to show
+    readonly Dictionary<string, List<string>> gwErrsOf = new Dictionary<string, List<string>>(); // each weapon's first errors
     int gwRootsLooked;
     readonly List<string> gwBad = new List<string>();                   // addons that couldn't be read, and why
     string gwSignature = "";
@@ -312,6 +313,17 @@ public partial class Game
             if (n >= 3 || gwSaid.Count > 2000) return;
             gwSaid[s] = n + 1;
         }
+        if (n == 0 && s.StartsWith("["))
+        {
+            // the weapon or entity it came from ("[m9k_ak47:PrimaryAttack] ..."): shown beside that weapon in Mods > Weapons
+            int end = s.IndexOfAny(new[] { ':', ']', ' ' }, 1);
+            string who = end > 1 ? s.Substring(1, end - 1) : "";
+            lock (gwErrsOf)
+            {
+                if (!gwErrsOf.TryGetValue(who, out var l)) gwErrsOf[who] = l = new List<string>();
+                if (l.Count < 4) l.Add(s.Length > 200 ? s.Substring(0, 200) : s);
+            }
+        }
         lock (gwErrs) if (gwErrs.Count < 6 && n == 0 && (s.Contains("error") || s.Contains("attempt") || s.Contains("Exception") || s.StartsWith("["))) gwErrs.Add(s.Length > 160 ? s.Substring(0, 160) : s);
         Debug.Log("[GMod] " + s);
     }
@@ -356,6 +368,7 @@ public partial class Game
                 Long = longGun && !melee,
                 AimClip = aim,
                 Swep = w.Class,
+                SwepBase = w.Base,
                 Look = new[] { "pistol", "deagle", "smg", "ak47", "shotgun", "sniper" }[aim],
                 Category = string.IsNullOrEmpty(w.Category) ? "Other" : w.Category,
                 WorldModel = w.WorldModel,
@@ -427,6 +440,7 @@ public partial class Game
         gwBad.Clear();
         lock (gwFound) gwFound.Clear();
         lock (gwErrs) gwErrs.Clear();
+        lock (gwErrsOf) gwErrsOf.Clear();
         lock (gwSaid) gwSaid.Clear();
         gwIcons.Clear();
         gwTex.Clear();
@@ -525,9 +539,22 @@ public partial class Game
             PlayerPrefs.SetString(kPrefGmodGun, w.Swep);
         }
         y += 50f;
+        if (GUI.Button(new Rect(x, y, wd, 36f), gwFpPref ? "First person: on" : "First person: off", gwFpPref ? btnOn : btn))
+        {
+            gwFpPref = !gwFpPref;
+            PlayerPrefs.SetInt("delirium.gmodFirstPerson", gwFpPref ? 1 : 0);
+        }
+        y += 42f;
         string about = "Damage " + w.Damage.ToString("0") + (w.ClipSize > 0 ? " · clip " + w.ClipSize : "") + (w.AutoFire ? " · automatic" : "");
         if (!string.IsNullOrEmpty(w.ModelWhy)) about += "\nIts model: " + w.ModelWhy;
-        GUI.Label(new Rect(x, y, wd, detail.yMax - y - 6f), about, dim);
+        lock (gwErrsOf)
+        {
+            var said = new List<string>();
+            if (gwErrsOf.TryGetValue(w.Swep, out var errs)) said.AddRange(errs);
+            if (!string.IsNullOrEmpty(w.SwepBase) && gwErrsOf.TryGetValue(w.SwepBase, out var berrs)) said.AddRange(berrs); // (its base's: one missing)
+            if (said.Count > 0) about += "\nIts Lua said:\n" + string.Join("\n", said.ToArray());
+        }
+        GUI.Label(new Rect(x, y, wd, detail.yMax - y - 6f), about, new GUIStyle(dim) { wordWrap = true, fontSize = 12 });
     }
 
     // ------------------------------------------------------------------ each frame
@@ -550,7 +577,6 @@ public partial class Game
             if (gwWeaponEnt >= 0) { gw.Call("__gmod_holster", gwWeaponEnt); gwWeaponEnt = -1; }
             gwWeaponClass = want;
             gwFov = 0f;
-            gwAltOn = false;
             if (want != null)
             {
                 var r = gw.Call("__gmod_give", want, gwPlayer);
@@ -571,7 +597,14 @@ public partial class Game
         if (gwAlt) keys |= 2048;           // IN_ATTACK2
         if (gwReloadReq) keys |= 8192;     // IN_RELOAD
         if (heroOn && heroSprint) keys |= 131072; // IN_SPEED
-        if (heroOn && (hStick.y > 0.2f)) keys |= 8; // IN_FORWARD
+        if (heroOn && (hStick.y > 0.2f || Input.GetKey(KeyCode.W))) keys |= 8;      // IN_FORWARD
+        if (heroOn && (hStick.y < -0.2f || Input.GetKey(KeyCode.S))) keys |= 16;    // IN_BACK
+        if (heroOn && (hStick.x < -0.2f || Input.GetKey(KeyCode.A))) keys |= 512;   // IN_MOVELEFT
+        if (heroOn && (hStick.x > 0.2f || Input.GetKey(KeyCode.D))) keys |= 1024;   // IN_MOVERIGHT
+        if (heroOn && (hJumpId != kNone || Input.GetKey(KeyCode.Space))) keys |= 2; // IN_JUMP (held)
+        if (heroOn && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C))) keys |= 4; // IN_DUCK
+        if (heroOn && (Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt))) keys |= 262144; // IN_WALK
+        if (gwWeaponEnt < 0) gwMoveOwned = false;
         gwReloadReq = false;
         gwKeysNow = keys;
         if (gwWeaponEnt >= 0) gw.Call("__gmod_weapon_frame", gwWeaponEnt);
@@ -736,14 +769,65 @@ public partial class Game
             Vector2 pos = Input.mousePosition;
             return ViewRay(pos);
         }
-        // from the camera, started beside him (not at what's between the camera and him)
+        // from his eyes (Source's shoot position) to what the camera's centre is on: the shots and what the weapon
+        // spawns come from him, not from the camera above him (once a frame)
+        if (gwAimFrame == Time.frameCount && gwAimCam == cam.transform.position) return gwAimRay;
         var r = new Ray(cam.transform.position, cam.transform.forward);
-        if (hero != null)
+        if (hero != null && hero.Body != null)
         {
             float t = Vector3.Dot(hero.Body.Hips.position - r.origin, r.direction);
-            if (t > 0f) r.origin += r.direction * t;
+            Vector3 from = r.origin + r.direction * Mathf.Max(0f, t); // (past him: what's between the camera and him isn't aimed at)
+            Vector3 target = r.GetPoint(Mathf.Max(0f, t) + 300f);
+            var hits = Physics.RaycastAll(new Ray(from, r.direction), 300f, ~0, QueryTriggerInteraction.Ignore);
+            float best = float.MaxValue;
+            Transform me = hero.Body.transform.root;
+            foreach (var h in hits)
+            {
+                if (h.collider.transform.IsChildOf(me) || (heroRb != null && h.collider.transform.IsChildOf(heroRb.transform))) continue;
+                if (gunModel != null && h.collider.transform.IsChildOf(gunModel.transform)) continue;
+                if (h.distance < best) { best = h.distance; target = h.point; }
+            }
+            var head = hero.Body.Bone("Head");
+            Vector3 eye = head != null ? head.position + Vector3.up * 0.06f : hero.Body.Hips.position + Vector3.up * 0.6f;
+            Vector3 dir = target - eye;
+            r = dir.sqrMagnitude > 0.01f ? new Ray(eye, dir.normalized) : new Ray(eye, r.direction);
         }
+        gwAimFrame = Time.frameCount;
+        gwAimCam = cam.transform.position;
+        gwAimRay = r;
         return r;
+    }
+    int gwAimFrame = -1;
+    Vector3 gwAimCam;
+    Ray gwAimRay;
+
+    // First person with a GMod weapon (Mods > Weapons: on by default): the camera at his eyes, his head hidden, his
+    // arms holding the gun up in front (the aim pose), so you see the weapon in his own hands
+    int gwFpPrefState = -1; // (read the first time: PlayerPrefs can't be read as the game is made)
+    bool gwFpPref { get { if (gwFpPrefState < 0) gwFpPrefState = PlayerPrefs.GetInt("delirium.gmodFirstPerson", 1); return gwFpPrefState == 1; } set { gwFpPrefState = value ? 1 : 0; } }
+    bool GwFirstPerson => gwFpPref && heroOn && !vrOn && hero != null && heroMode == 0 && !hero.Rising && !riding && heroThrow == 0 && grPhase == 0
+        && kGuns[weapon % kGuns.Length].Swep != null;
+    Transform gwFpHead;
+    Vector3 gwFpHeadScale;
+    void GwFirstPersonCamera(Quaternion turn)
+    {
+        var head = hero != null && hero.Body != null ? hero.Body.Bone("Head") : null;
+        bool on = GwFirstPerson && head != null;
+        if (!on)
+        {
+            if (gwFpHead != null) { gwFpHead.localScale = gwFpHeadScale; gwFpHead = null; }
+            return;
+        }
+        if (gwFpHead != head)
+        {
+            if (gwFpHead != null) gwFpHead.localScale = gwFpHeadScale;
+            gwFpHead = head;
+            gwFpHeadScale = head.localScale;
+        }
+        Vector3 eye = head.position + Vector3.up * 0.07f + turn * Vector3.forward * 0.1f;
+        cam.transform.SetPositionAndRotation(eye, turn);
+        head.localScale = gwFpHeadScale * 0.001f; // (not inside his own head)
+        if (cam.nearClipPlane > 0.03f) cam.nearClipPlane = 0.03f;
     }
 
     // the HUD: the clip, the reload, the Alt and Reload buttons (Hero.cs draws Fire)
@@ -762,7 +846,6 @@ public partial class Game
     Vector2 GwBtnReload(float w, float h) => new Vector2(85f, 255f); // (under Fire)
     bool GwArmed => gw != null && gwWeaponEnt >= 0;
     int gwAltId = kNone;
-    bool gwAltOn; // the Aim button: the right mouse button held
 
     // (HeroInput) a finger down: on Alt or Reload?
     bool GwTap(Vector2 pos, int id, float w, float h)
@@ -802,7 +885,20 @@ public partial class Game
         L.Def("ent_physics", a => { GwPhysics((int)a[0].Number, a[1].Type == DataType.Number ? (int)a[1].Number : 6, a[2].Type == DataType.Number ? (float)a[2].Number * kSrc : 0f); return Nil; });
         L.Def("ent_hasphys", a => DynValue.NewBoolean(gwEnts.TryGetValue((int)a[0].Number, out var e) && e.Body != null));
         L.Def("ent_movetype", a => { if (gwEnts.TryGetValue((int)a[0].Number, out var e)) e.MoveType = (int)a[1].Number; return Nil; });
-        L.Def("ent_getmovetype", a => N(gwEnts.TryGetValue((int)a[0].Number, out var e) ? e.MoveType : 0));
+        L.Def("ent_getmovetype", a => (int)a[0].Number == gwPlayer ? N(heroNoclip ? 8 : 2) : N(gwEnts.TryGetValue((int)a[0].Number, out var e) ? e.MoveType : 0)); // (him: MOVETYPE_WALK, or NOCLIP)
+        L.Def("ply_move", a =>
+        {
+            if (!OnMain || !heroOn || hero == null || vrOn) return Nil;
+            gwMoveOwned = a[0].CastToBool();
+            if (a[1].Type == DataType.Number) GwHeroTo(FromSrc(a[1].Number, a[2].Number, a[3].Number));
+            if (a[4].Type == DataType.Number)
+            {
+                gwMoveVel = DirFromSrc(a[4].Number, a[5].Number, a[6].Number) * kSrc;
+                GwSetVel(gwPlayer, gwMoveVel, false);
+            }
+            if (gwMoveOwned) heroGround = false;
+            return Nil;
+        });
         L.Def("ent_health", a => { int id = (int)a[0].Number; var m = GwMan(id); if (m != null) return N(m.Health); return N(gwEnts.TryGetValue(id, out var e) ? e.Health : 100); });
         L.Def("ent_sethealth", a => { int id = (int)a[0].Number; var m = GwMan(id); if (m != null) m.Health = (float)a[1].Number; else if (gwEnts.TryGetValue(id, out var e)) e.Health = (float)a[1].Number; return Nil; });
         L.Def("ent_dead", a => { var m = GwMan((int)a[0].Number); return DynValue.NewBoolean(m != null && m.Killed); });
@@ -920,6 +1016,8 @@ public partial class Game
         L.Def("scrh", a => N(gwScrH));
         L.Def("timescale", a => N(gwTimeScale));
         L.Def("hud", a => { if (OnMain) GwHud(a); return Nil; });
+        L.Def("tri", a => { if (OnMain) GwTri(a); return Nil; });
+        L.Def("bones", a => OnMain ? GwBonesRead(L.Lua) : Nil);
         L.Def("beam", a => { if (OnMain) GwBeam(a); return Nil; });
         L.Def("sprite", a => { if (OnMain) GwSprite(a); return Nil; });
         L.Def("quad", a => { if (OnMain) GwQuad(a); return Nil; });
@@ -988,20 +1086,44 @@ public partial class Game
     }
     void GwSetPos(int id, Vector3 p)
     {
+        if (id == gwPlayer) { GwHeroTo(p); return; } // (a teleport, a dash: him, through what's solid no more than his mover lets him)
         var e = GwMake(id);
         if (e == null || e.Go == null) return;
         if (e.Body != null) { e.Body.position = p; e.Go.transform.position = p; }
         else e.Go.transform.position = p;
     }
+    // the hero put somewhere by the Lua: his mover moved there (it stops at walls as he would)
+    void GwHeroTo(Vector3 p)
+    {
+        if (!OnMain || !heroOn || hero == null || vrOn) return;
+        var cc = HeroMover();
+        if (cc == null) return;
+        PlaceMover();
+        cc.Move(p - heroPos);
+        heroPos = cc.transform.position;
+    }
+    // a Move hook that moved him itself (flight): where it put him, how fast; his own walking and gravity left out
+    // till the next frame says otherwise
+    bool gwMoveOwned;
+    Vector3 gwMoveVel;
     Vector3 GwVel(int id)
     {
-        if (id == gwPlayer && heroOn) return heroVel;
+        if (id == gwPlayer && heroOn) return gwMoveOwned ? gwMoveVel : new Vector3(heroVel.x, heroVy, heroVel.z);
         var e = gwEnts.TryGetValue(id, out var x) ? x : null;
         if (e == null) return Vector3.zero;
         return e.Body != null ? e.Body.linearVelocity : e.Vel;
     }
     void GwSetVel(int id, Vector3 v, bool add)
     {
+        if (id == gwPlayer)
+        {
+            if (!OnMain || !heroOn || hero == null) return;
+            Vector3 now = new Vector3(heroVel.x, heroVy, heroVel.z), want = add ? now + v : v;
+            heroVel = new Vector3(want.x, 0f, want.z);
+            heroVy = want.y;
+            if (want.y > 0.5f) heroGround = false; // (a push up: off the ground)
+            return;
+        }
         var e = GwMake(id);
         if (e == null) return;
         if (e.Body != null) e.Body.linearVelocity = add ? e.Body.linearVelocity + v : v;
@@ -1380,6 +1502,9 @@ public partial class Game
                     for (int i = 0; i < n; i++) data[i] = pcm[i] / 32768f;
                     clip = AudioClip.Create(Path.GetFileNameWithoutExtension(path), n / info[0], info[0], info[1], false);
                     clip.SetData(data, 0);
+                    int ls = -1, le = -1;
+                    GwWavLoop(file, ref ls, ref le);
+                    gwPcm[path] = new GwPcmData { Data = data, Ch = info[0], Rate = info[1], LoopStart = ls, LoopEnd = le };
                 }
                 else Debug.LogWarning("[GMod] " + path + ": " + NativeError());
             }
@@ -1387,6 +1512,53 @@ public partial class Game
         }
         gwClips[path] = clip;
         return clip;
+    }
+    // a sound's samples and its loop (a .wav's smpl chunk: Source plays it from the start, then loops that part)
+    sealed class GwPcmData { public float[] Data; public int Ch, Rate, LoopStart, LoopEnd; }
+    readonly Dictionary<string, GwPcmData> gwPcm = new Dictionary<string, GwPcmData>(StringComparer.OrdinalIgnoreCase);
+    static void GwWavLoop(string file, ref int start, ref int end)
+    {
+        if (!file.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            var b = File.ReadAllBytes(file);
+            int i = 12;
+            while (i + 8 <= b.Length)
+            {
+                int size = BitConverter.ToInt32(b, i + 4);
+                if (size < 0) return;
+                if (b[i] == 's' && b[i + 1] == 'm' && b[i + 2] == 'p' && b[i + 3] == 'l' && size >= 36 + 24 && i + 8 + 60 <= b.Length)
+                {
+                    int loops = BitConverter.ToInt32(b, i + 8 + 28);
+                    if (loops > 0) { start = BitConverter.ToInt32(b, i + 8 + 36 + 8); end = BitConverter.ToInt32(b, i + 8 + 36 + 12); }
+                    return;
+                }
+                i += 8 + size + (size & 1);
+            }
+        }
+        catch (Exception) { }
+    }
+    // a looping sound's clip: the whole sound, then its loop part again and again (read on the audio thread)
+    AudioClip GwLoopClip(string path)
+    {
+        var clip = GwClip(path);
+        if (clip == null || !gwPcm.TryGetValue(path, out var d)) return clip;
+        int frames = d.Data.Length / d.Ch;
+        int ls = d.LoopStart, le = d.LoopEnd;
+        if (ls <= 0 || ls >= frames - 1) return clip; // (no loop part: the whole of it loops)
+        if (le <= ls || le >= frames) le = frames - 1;
+        int cur = 0;
+        var data = d.Data;
+        int ch = d.Ch;
+        return AudioClip.Create(clip.name + " loop", frames, ch, d.Rate, true, buf =>
+        {
+            for (int i = 0; i < buf.Length; i += ch)
+            {
+                for (int c = 0; c < ch && i + c < buf.Length; c++) buf[i + c] = data[cur * ch + c];
+                cur++;
+                if (cur > le) cur = ls;
+            }
+        });
     }
     AudioSource GwVoice()
     {
@@ -1430,14 +1602,15 @@ public partial class Game
         }
         string key = ent + "|" + path;
         gwLoops.TryGetValue(key, out var s);
-        if (!on || vol <= 0f)
+        if (!on)
         {
-            if (s != null) s.Stop();
+            if (s != null) { Destroy(s.gameObject); gwLoops.Remove(key); }
             return;
         }
+        // (ChangeVolume(0) leaves it going, quiet, as Garry's Mod does: turned up again, it goes on where it was)
         if (s == null)
         {
-            var clip = GwClip(path);
+            var clip = GwLoopClip(path);
             if (clip == null) return;
             s = new GameObject("GMod loop " + path).AddComponent<AudioSource>();
             s.clip = clip;

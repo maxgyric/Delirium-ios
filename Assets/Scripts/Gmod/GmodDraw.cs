@@ -55,6 +55,7 @@ public partial class Game
             }
         }
         catch (Exception e) { Debug.LogWarning("[GMod] material " + name + ": " + e.Message); }
+        if (t.Tex != null) t.Tex.wrapMode = TextureWrapMode.Repeat; // (a beam's or trail's texture runs again and again along it, as in Source)
         gwTex[name] = t;
         return t;
     }
@@ -90,7 +91,7 @@ public partial class Game
         if (cls == null || gw == null) return null;
         if (gwIcons.TryGetValue(cls, out var t)) return t;
         t = null;
-        foreach (string n in new[] { "entities/" + cls + ".png", "entities/" + cls + ".jpg", "vgui/entities/" + cls, "vgui/hud/" + cls, "weapons/" + cls, "vgui/gfx/vgui/" + cls })
+        foreach (string n in new[] { "entities/" + cls + ".png", "entities/" + cls + ".jpg", "entities/" + cls, "vgui/entities/" + cls, "vgui/hud/" + cls, "weapons/" + cls, "vgui/gfx/vgui/" + cls })
         {
             var m = GwMaterial(n);
             if (m != null && m.Tex != null) { t = m.Tex; break; }
@@ -142,11 +143,12 @@ public partial class Game
         if (b == null || cam == null) return;
         Vector3 s = FromSrc(a[1].Number, a[2].Number, a[3].Number), e = FromSrc(a[4].Number, a[5].Number, a[6].Number);
         float w = (float)a[7].Number * kSrc * 0.5f;
+        float w1 = a.Count > 14 && a[14].Type == DataType.Number ? (float)a[14].Number * kSrc * 0.5f : w; // (its width at the far end: a strip's)
         float u0 = (float)a[8].Number, u1 = (float)a[9].Number;
         Vector3 along = e - s;
         if (along.sqrMagnitude < 1e-8f) return;
-        Vector3 side = Vector3.Cross(along, (s + e) * 0.5f - cam.transform.position).normalized * w;
-        GwAddQuad(b, s - side, s + side, e + side, e - side, new Vector2(u0, 0f), new Vector2(u0, 1f), new Vector2(u1, 1f), new Vector2(u1, 0f), GwColor(a, 10));
+        Vector3 side = Vector3.Cross(along, (s + e) * 0.5f - cam.transform.position).normalized;
+        GwAddQuad(b, s - side * w, s + side * w, e + side * w1, e - side * w1, new Vector2(0f, u0), new Vector2(1f, u0), new Vector2(1f, u1), new Vector2(0f, u1), GwColor(a, 10)); // (Source's beams: the texture across the width, its v along)
     }
 
     // render.DrawSprite(pos, w, h, color): facing the camera
@@ -186,6 +188,24 @@ public partial class Game
         GwAddQuad(b, p1, p2, p3, p4, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0f), new Vector2(0f, 0f), GwColor(a, 13));
     }
 
+    // mesh.*: a triangle as the addon made it (its texture coordinates, its colour)
+    void GwTri(CallbackArguments a)
+    {
+        var b = GwBatchOf(a[0].CastToString());
+        if (b == null) return;
+        int k = b.V.Count;
+        if (k > 60000) return;
+        var c = GwColor(a, 16);
+        for (int i = 0; i < 3; i++)
+        {
+            int o = 1 + i * 5;
+            b.V.Add(FromSrc(a[o].Number, a[o + 1].Number, a[o + 2].Number));
+            b.U.Add(new Vector2((float)a[o + 3].Number, 1f - (float)a[o + 4].Number)); // (Source's v down the texture: Unity's up)
+            b.C.Add(c);
+        }
+        b.T.Add(k); b.T.Add(k + 1); b.T.Add(k + 2);
+    }
+
     // util.SpriteTrail(ent, ..., startWidth, endWidth, lifetime, material): where it's been, a fading strip
     sealed class GwTrailOf { public int Ent; public string Mat; public float W0, W1, Life; public Color32 C; public readonly List<(Vector3 p, float t)> Pts = new List<(Vector3, float)>(); }
     readonly List<GwTrailOf> gwTrails = new List<GwTrailOf>();
@@ -214,7 +234,7 @@ public partial class Game
                 Vector3 side = Vector3.Cross(en - s, (s + en) * 0.5f - cam.transform.position).normalized;
                 var c = tr.C;
                 c.a = (byte)(tr.C.a * (1f - a0));
-                GwAddQuad(b, s - side * w0, s + side * w0, en + side * w1, en - side * w1, new Vector2(a0, 0f), new Vector2(a0, 1f), new Vector2(a1, 1f), new Vector2(a1, 0f), c);
+                GwAddQuad(b, s - side * w0, s + side * w0, en + side * w1, en - side * w1, new Vector2(0f, a0), new Vector2(1f, a0), new Vector2(1f, a1), new Vector2(0f, a1), c); // (v along, as a beam's)
             }
         }
     }

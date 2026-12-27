@@ -1386,3 +1386,24 @@ files (default.xex, the three exported files, the archives) are picked by the la
 - **Fix (27 Dec, night)**: the GMod library never loaded on a device: Resources.Load("Gmod/gmod") for
   Resources/Gmod/gmod.lua.txt, whose resource name is "gmod.lua" (Unity drops only ".txt"). The tests read the file
   itself, so they never saw it. Now "Gmod/gmod.lua".
+
+## GMod weapons, round 3: sound loops, shots from him, beams, Alt, the Kamehameha addon, first person (27 Dec 2026)
+- **Loops**: CreateSound's ChangeVolume(0) left it going, silent (it was stopped and restarted from its start, so
+  the Nyan Gun's song only ever played its beginning); a .wav's smpl loop is honoured (the start once, then the loop
+  part: a streamed clip read on the audio thread).
+- **Where shots come from**: Lua's shoot position is his eyes (head), aimed at what the camera's centre is on (it
+  was the camera's ray, above and behind him); tracers start at the gun's muzzle.
+- **Beams**: Source's beams and trails put the texture across their width (v along): the Nyan rainbow is a rainbow;
+  textures repeat. render.StartBeam strips taper point to point; mesh.Begin/End (triangles, quads, strips,
+  polygons), render.SetColorModulation/SetBlend and the other render state calls.
+- **Alt**: one button, the right mouse button held while your finger's on it (what the weapon does with it is its
+  own: sights, a scope, a teleport); TFA's sights toggle on a tap.
+- **AzureWave Kamehameha** (the user's addon): PostDrawTranslucentRenderables / PostPlayerDraw and the other draw
+  hooks run each frame as the client (its aura, charge, beam, scars draw), RecipientFilter, NW2 vars, icons from
+  .vmt/.vtf. His bones as ValveBiped's (Gmod/GmodBones.cs): GetBoneMatrix/SetBoneMatrix in a BuildBonePositions
+  callback and ManipulateBone* pose him (each bone's frame: forward to the next joint, an arm's elbow bending to its
+  right), after his animation. A Move hook that moves him (its flight) moves him: SetOrigin/SetVelocity on his
+  mover, his gravity off while it does; SetPos / SetVelocity on the player move him; WASD, jump, duck, walk keys.
+- **First person** with a GMod weapon (on by default, Mods > Weapons): the camera at his eyes, his head hidden, his
+  arms in the aim pose with the gun in front.
+- **Mods > Weapons** shows each weapon's first Lua errors, and a weapon base that isn't in your addons.

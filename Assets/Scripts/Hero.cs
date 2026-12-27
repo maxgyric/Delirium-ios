@@ -225,7 +225,7 @@ public partial class Game
         heroAir = 0f;
         hJumpReq = false;
         Vector3 flat = new Vector3(heroVel.x, 0f, heroVel.z);
-        float wantYaw = heroAim ? hCamYaw : flat.magnitude > 0.3f ? Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg : heroYaw;
+        float wantYaw = heroAim || GwFirstPerson ? hCamYaw : flat.magnitude > 0.3f ? Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg : heroYaw;
         heroYaw = Mathf.MoveTowardsAngle(heroYaw, wantYaw, 540f * dt);
         Step(dt);
     }
@@ -385,7 +385,7 @@ public partial class Game
             if (!vrOn)
             {
                 gwAttack = firing;
-                gwAlt = gwAltOn || Input.touchCount == 0 && Input.GetMouseButton(1); // (Aim: held as the right button is)
+                gwAlt = gwAltId != kNone || Input.touchCount == 0 && Input.GetMouseButton(1); // (Alt: the right mouse button, held while your finger is on it)
             }
         }
         else if (fists && MeleeReady && !vrOn)
@@ -509,7 +509,7 @@ public partial class Game
             }
             // he faces the way he's going (his heading), not a step behind it
             bool going = heroVel.magnitude > 0.3f || (want.sqrMagnitude > 1e-6f && !heroAim);
-            float wantYaw = heroAim ? hCamYaw : going && !heroNoclip ? heroHeading : heroVel.magnitude > 0.3f ? Mathf.Atan2(heroVel.x, heroVel.z) * Mathf.Rad2Deg : heroYaw;
+            float wantYaw = heroAim || GwFirstPerson ? hCamYaw : going && !heroNoclip ? heroHeading : heroVel.magnitude > 0.3f ? Mathf.Atan2(heroVel.x, heroVel.z) * Mathf.Rad2Deg : heroYaw;
             if (Time.time < heroFaceUntil) wantYaw = heroFaceYaw; // a punch: at the man he's hitting
             if (vrOn && !heroNoclip)
             {
@@ -518,7 +518,7 @@ public partial class Game
                 if (want.sqrMagnitude > 1e-6f || heroVel.magnitude > 0.3f) heroYaw = Mathf.MoveTowardsAngle(heroYaw, hCamYaw, 540f * dt);
                 heroYawVel = 0f;
             }
-            else if (heroAim || Time.time < heroFaceUntil) { heroYaw = Mathf.MoveTowardsAngle(heroYaw, wantYaw, 720f * dt); heroYawVel = 0f; }
+            else if (heroAim || GwFirstPerson || Time.time < heroFaceUntil) { heroYaw = Mathf.MoveTowardsAngle(heroYaw, wantYaw, 720f * dt); heroYawVel = 0f; }
             else heroYaw = Mathf.SmoothDampAngle(heroYaw, wantYaw, ref heroYawVel, 0.05f, 900f, dt);
         }
 
@@ -576,8 +576,8 @@ public partial class Game
             // and fell out of the world), steps up stairs, keeps him on slopes
             var cc = HeroMover();
             PlaceMover();
-            if (!heroGround) heroVy -= 14f * dt;
-            Vector3 motion = heroVel * dt + Vector3.up * (heroGround ? -0.04f : heroVy * dt);
+            if (!heroGround && !gwMoveOwned) heroVy -= 14f * dt;
+            Vector3 motion = gwMoveOwned ? Vector3.zero : heroVel * dt + Vector3.up * (heroGround ? -0.04f : heroVy * dt); // (a GMod weapon's flight moves him itself: GmodWeapons.cs)
             var f = cc.Move(motion);
             Vector3 moved = cc.transform.position - heroPos;
             heroPos = cc.transform.position;
@@ -810,7 +810,7 @@ public partial class Game
         hPrevPhase -= Mathf.Floor(hPrevPhase);
         hFade = Mathf.Max(0f, hFade - dt / Mathf.Max(hFadeLen, 0.01f));
         bool gunV = VGun() != null;
-        hUpper = Mathf.MoveTowards(hUpper, heroAim && !heroDiving ? 1f : 0f, dt / (gunV && heroAim ? 0.1f : 0.18f));
+        hUpper = Mathf.MoveTowards(hUpper, (heroAim || GwFirstPerson) && !heroDiving ? 1f : 0f, dt / (gunV && heroAim ? 0.1f : 0.18f));
         AimClock(dt);
     }
 
@@ -961,6 +961,7 @@ public partial class Game
         float room = Physics.SphereCast(focus, 0.18f, back, out var hit, hcDist) ? Mathf.Max(0.3f, hit.distance) : hcDist;
         camOut = camOut < 0f || room < camOut ? room : Mathf.MoveTowards(camOut, room, 2.5f * dt);
         cam.transform.SetPositionAndRotation(focus + back * camOut, turn);
+        GwFirstPersonCamera(turn); // (a GMod weapon in hand: from his eyes, his head out of the way: Gmod/GmodWeapons.cs)
         // a touch wider at a sprint, closer in when aiming
         if (camFovBase <= 0f) camFov = camFovBase = cam.fieldOfView;
         float fov = GmodFov(camFovBase + (onFeet && heroTier == 3 && sp > 5f ? 6f : 0f) - (aiming ? 6f : 0f)); // (a GMod weapon's sights, its scope)
@@ -1277,7 +1278,7 @@ public partial class Game
                 else if (Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f)
                 {
                     // (fists: Punch is here, on the right; a gun: Aim; a GMod weapon: Alt, held)
-                    if (heroMode == 0 && kGuns[weapon % kGuns.Length].Swep != null) gwAltOn = !gwAltOn;
+                    if (heroMode == 0 && kGuns[weapon % kGuns.Length].Swep != null) gwAltId = f.Id;
                     else if (heroMode == 0 && kGuns[weapon % kGuns.Length].Fists) hFireId = f.Id;
                     else if (heroMode == 0) heroAim = !heroAim;
                 }
@@ -1371,7 +1372,7 @@ public partial class Game
         Disc(BtnSprint(w, h), kBtnR, heroSprint ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Sprint");
         Disc(BtnJump(w, h), kBtnR, heroNoclip && hJumpId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), heroNoclip ? "Up" : "Jump");
         bool swepGui = kGuns[weapon % kGuns.Length].Swep != null && heroThrow == 0;
-        if (swepGui) Disc(BtnAim(w, h), kBtnR, gwAltOn ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Aim"); // (a GMod weapon: its right button, held while it's on)
+        if (swepGui) Disc(BtnAim(w, h), kBtnR, gwAlt ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Alt"); // (a GMod weapon: its right mouse button, whatever the weapon does with it)
         else if (!fists) Disc(BtnAim(w, h), kBtnR, heroAim ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Aim");
         if (fists && heroMode == 0 && heroThrow == 0) Disc(BtnAim(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, hFireId != kNone ? 0.85f : 0.6f), "Punch");
         if (useTarget != null && !riding) Disc(BtnUse(w, h), kBtnR, new Color(1f, 0.85f, 0.3f, 0.7f), "Use");

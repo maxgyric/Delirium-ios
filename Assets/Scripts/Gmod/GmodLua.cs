@@ -205,7 +205,7 @@ public sealed class GmodLua
     // ---------------------------------------------------------------------------------------------- loading
     public sealed class Weapon
     {
-        public string Class, Name, Category, HoldType, WorldModel, ViewModel, Muzzle;
+        public string Class, Name, Category, HoldType, WorldModel, ViewModel, Muzzle, Base;
         public float Damage, Rpm;
         public int Clip, Shots;
         public bool Auto;
@@ -233,7 +233,7 @@ public sealed class GmodLua
             Weapons.Add(new Weapon
             {
                 Class = c[0], Name = c[1], Category = c[2], HoldType = c[3].ToLowerInvariant(), WorldModel = c[4], ViewModel = c[5], Muzzle = c[6],
-                Damage = dmg, Rpm = rpm, Clip = clip, Shots = Math.Max(1, shots), Auto = c[11] == "1",
+                Damage = dmg, Rpm = rpm, Clip = clip, Shots = Math.Max(1, shots), Auto = c[11] == "1", Base = c.Length > 12 ? c[12] : "",
             });
         }
     }

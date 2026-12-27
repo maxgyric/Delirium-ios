@@ -677,7 +677,7 @@ function CVM:IsFlagSet() return false end
 local cvDefaults = {
     sv_cheats = 0, sv_gravity = 600, host_timescale = 1, sbox_godmode = 0, ai_disabled = 0, gmod_physiterations = 4,
     M9KWeaponStrip = 0, M9KDisablePenetration = 0, M9KDynamicRecoil = 1, M9KGasEffect = 1, M9KDefaultClip = -1,
-    cl_tfa_ironsights_toggle = 0, cl_tfa_ironsights_resight = 1,
+    cl_tfa_ironsights_toggle = 1, cl_tfa_ironsights_resight = 1,
     M9KDamageMultiplier = 1, M9KUniqueSlots = 1, M9KAmmoDetonation = 1, M9KExplosiveNerveGas = 1, M9KDisableHolster = 1,
 }
 function CreateConVar(name, value, flags, help, lo, hi)
@@ -1015,10 +1015,10 @@ function draw.GetFontHeight(f) local t = fonts[f] return (t and t.size) or 16 en
 local renderMat = ""
 local function rgba(c) if type(c) ~= "table" then return 255, 255, 255, 255 end return c.r or c[1] or 255, c.g or c[2] or 255, c.b or c[3] or 255, c.a or c[4] or 255 end
 function render.SetMaterial(m) renderMat = type(m) == "table" and (m.name or "") or tostring(m or "") end
-function render.DrawBeam(a, b, w, u0, u1, c)
+function render.DrawBeam(a, b, w, u0, u1, c, w1)
     if not a or not b then return end
     local r, g, bl, al = rgba(c)
-    H.beam(renderMat, a.x, a.y, a.z, b.x, b.y, b.z, w or 1, u0 or 0, u1 or 1, r, g, bl, al)
+    H.beam(renderMat, a.x, a.y, a.z, b.x, b.y, b.z, w or 1, u0 or 0, u1 or 1, r, g, bl, al, w1 or w or 1)
 end
 function render.DrawSprite(p, w, h, c)
     if not p then return end
@@ -1042,10 +1042,59 @@ function render.EndBeam()
     if not beamPts then return end
     for i = 2, #beamPts do
         local a, b = beamPts[i - 1], beamPts[i]
-        render.DrawBeam(a.p, b.p, (a.w + b.w) / 2, a.tc, b.tc, b.c or a.c)
+        render.DrawBeam(a.p, b.p, a.w, a.tc, b.tc, b.c or a.c, b.w) -- (its width from point to point, as Source's strip)
     end
     beamPts = nil
 end
+-- the colour and blend models are drawn with (what's drawn here keeps its own)
+local modR, modG, modB, blendA = 1, 1, 1, 1
+function render.SetColorModulation(r, g, b) modR, modG, modB = r or 1, g or 1, b or 1 end
+function render.GetColorModulation() return modR, modG, modB end
+function render.SetBlend(a) blendA = a or 1 end
+function render.GetBlend() return blendA end
+function render.MaterialOverride() end
+function render.ModelMaterialOverride() end
+function render.SuppressEngineLighting() end
+function render.SetLightingOrigin() end
+function render.ResetModelLighting() end
+function render.SetModelLighting() end
+function render.OverrideDepthEnable() end
+function render.OverrideBlend() end
+function render.SetStencilEnable() end
+-- mesh: what an addon builds itself, vertex by vertex (triangles, quads, strips): drawn as triangles
+MATERIAL_POINTS, MATERIAL_LINES, MATERIAL_TRIANGLES, MATERIAL_TRIANGLE_STRIP, MATERIAL_LINE_STRIP, MATERIAL_LINE_LOOP, MATERIAL_POLYGON, MATERIAL_QUADS = 0, 1, 2, 3, 4, 5, 6, 7
+mesh = {}
+local mverts, mcur, mprim
+function mesh.Begin(a, b) if type(a) == "table" then mprim = b else mprim = a end mverts = {} mcur = { p = Vector(0, 0, 0), u = 0, v = 0, r = 255, g = 255, b = 255, a = 255 } end
+function mesh.Position(p) if mcur then mcur.p = p end end
+function mesh.TexCoord(stage, u, v) if mcur and (stage or 0) == 0 then mcur.u, mcur.v = u or 0, v or 0 end end
+function mesh.Color(r, g, b, a) if mcur then mcur.r, mcur.g, mcur.b, mcur.a = r or 255, g or 255, b or 255, a or 255 end end
+function mesh.Normal() end
+function mesh.UserData() end
+function mesh.TangentS() end
+function mesh.TangentT() end
+function mesh.Specular() end
+function mesh.VertexCount() return mverts and #mverts or 0 end
+function mesh.AdvanceVertex() if mverts then local c = mcur mverts[#mverts + 1] = { p = c.p, u = c.u, v = c.v, r = c.r, g = c.g, b = c.b, a = c.a } end end
+function mesh.Quad(p1, p2, p3, p4, c) render.DrawQuad(p1, p2, p3, p4, c) end
+function mesh.QuadEasy(p, n, w, h, c) render.DrawQuadEasy(p, n, w, h, c) end
+local function tri(a, b, c)
+    if not (a and b and c) then return end
+    H.tri(renderMat, a.p.x, a.p.y, a.p.z, a.u, a.v, b.p.x, b.p.y, b.p.z, b.u, b.v, c.p.x, c.p.y, c.p.z, c.u, c.v, a.r, a.g, a.b, a.a)
+end
+function mesh.End()
+    local v, p = mverts, mprim
+    mverts, mcur = nil, nil
+    if not v then return end
+    if p == MATERIAL_TRIANGLES then for i = 1, #v - 2, 3 do tri(v[i], v[i + 1], v[i + 2]) end
+    elseif p == MATERIAL_QUADS then for i = 1, #v - 3, 4 do tri(v[i], v[i + 1], v[i + 2]) tri(v[i], v[i + 2], v[i + 3]) end
+    elseif p == MATERIAL_TRIANGLE_STRIP then for i = 1, #v - 2 do if i % 2 == 1 then tri(v[i], v[i + 1], v[i + 2]) else tri(v[i + 1], v[i], v[i + 2]) end end
+    elseif p == MATERIAL_POLYGON then for i = 2, #v - 1 do tri(v[1], v[i], v[i + 1]) end
+    end
+end
+function Mesh() local t = {} t.BuildFromTriangles = function(self, tris) self.tris = tris end t.Draw = function(self)
+    local q = self.tris or {} for i = 1, #q - 2, 3 do local function cv(x) local col = x.color return { p = x.pos, u = x.u or 0, v = x.v or 0, r = col and col.r or 255, g = col and col.g or 255, b = col and col.b or 255, a = col and col.a or 255 } end tri(cv(q[i]), cv(q[i + 1]), cv(q[i + 2])) end end
+    t.Destroy = function() end t.IsValid = function() return true end return t end
 function render.DrawLine(a, b, c) render.SetMaterial("") render.DrawBeam(a, b, 0.5, 0, 1, c) end
 function render.GetScreenEffectTexture() return Material("_rt_FullFrameFB"):GetTexture() end
 function render.GetLightColor() return Vector(1, 1, 1) end
@@ -1128,6 +1177,20 @@ local function netDeliver()
     if not ok then H.log("[net " .. m.name .. "] " .. tostring(e)) end
     netIn = was
 end
+-- RecipientFilter: who a message or sound goes to (one machine here: everyone)
+local RFM = {} RFM.__index = RFM
+function RecipientFilter() return setmetatable({ list = {} }, RFM) end
+function RFM:AddAllPlayers() self.list = player.GetAll() end
+function RFM:AddPlayer(p) self.list[#self.list + 1] = p end
+function RFM:AddPVS() self:AddAllPlayers() end
+function RFM:AddPAS() self:AddAllPlayers() end
+function RFM:AddRecipientsByTeam() self:AddAllPlayers() end
+function RFM:RemovePlayer() end
+function RFM:RemovePVS() end
+function RFM:RemovePAS() end
+function RFM:RemoveAllPlayers() self.list = {} end
+function RFM:GetPlayers() return self.list end
+function RFM:GetCount() return #self.list end
 net.Send = netDeliver net.Broadcast = netDeliver net.SendToServer = netDeliver net.SendOmit = function() netOut = nil end
 net.SendPVS = netDeliver net.SendPAS = netDeliver
 function net.BytesLeft() return netIn and math.max(#netIn.v - netIn.r, 0) * 8 or 0 end
@@ -1364,8 +1427,17 @@ function EntityMeta:GetSpawnEffect() return false end
 function EntityMeta:SetSpawnEffect() end
 function EntityMeta:SetLagCompensated() end
 function EntityMeta:CallOnRemove() end
-function EntityMeta:AddCallback() return 0 end
-function EntityMeta:RemoveCallback() end
+-- AddCallback: BuildBonePositions runs each frame on the hero's bones (__gmod_bones); the rest are kept, not run
+local cbN = 0
+function EntityMeta:AddCallback(name, fn)
+    local t = rawget(self, "__callbacks") or {} rawset(self, "__callbacks", t)
+    t[name] = t[name] or {}
+    cbN = cbN + 1
+    t[name][cbN] = fn
+    return cbN
+end
+function EntityMeta:RemoveCallback(name, id) local t = rawget(self, "__callbacks") if t and t[name] then t[name][id] = nil end end
+function EntityMeta:GetCallbacks(name) local t = rawget(self, "__callbacks") local r = {} if t and t[name] then for _, f in pairs(t[name]) do r[#r + 1] = f end end return r end
 function EntityMeta:SetShouldDrawInViewMode() end
 function EntityMeta:SetPredictable() end
 function EntityMeta:SetTransmitWithParent() end
@@ -1390,18 +1462,103 @@ function EntityMeta:GetSequenceActivity() return 0 end
 function EntityMeta:GetSequenceName() return "" end
 function EntityMeta:SetPoseParameter() end
 function EntityMeta:GetPoseParameter() return 0 end
-function EntityMeta:ManipulateBonePosition() end
-function EntityMeta:ManipulateBoneAngles() end
+-- the player's skeleton (your hero's bones, by Garry's Mod's ValveBiped names): read, posed by BuildBonePositions
+-- callbacks and ManipulateBone*, put back on him each frame (__gmod_bones)
+local VB = { "Pelvis", "Spine", "Spine1", "Spine2", "Spine4", "Neck1", "Head1",
+    "L_Clavicle", "L_UpperArm", "L_Forearm", "L_Hand", "R_Clavicle", "R_UpperArm", "R_Forearm", "R_Hand",
+    "L_Thigh", "L_Calf", "L_Foot", "L_Toe0", "R_Thigh", "R_Calf", "R_Foot", "R_Toe0" }
+local VBP = { -1, 0, 1, 2, 3, 4, 5, 4, 7, 8, 9, 4, 11, 12, 13, 0, 15, 16, 17, 0, 19, 20, 21 }
+local VBI = {} for i, n in ipairs(VB) do VBI["ValveBiped.Bip01_" .. n] = i - 1 end
+local function isHero(e) return rawget(e, "__kind") == "Player" end
+local boneCache, boneSet, boneFrame = nil, nil, -1
+local function heroBones(e)
+    if boneCache and boneFrame == FrameNumber() and rawget(boneCache, "__id") == e.__id then return boneCache end
+    local t = H.bones(e.__id)
+    boneCache = { __id = e.__id }
+    boneFrame = FrameNumber()
+    if type(t) ~= "table" then return boneCache end
+    for i = 0, #VB - 1 do
+        local o = i * 12
+        if t[o + 1] then
+            boneCache[i] = M({ t[o + 1], t[o + 4], t[o + 7], t[o + 10], t[o + 2], t[o + 5], t[o + 8], t[o + 11], t[o + 3], t[o + 6], t[o + 9], t[o + 12], 0, 0, 0, 1 })
+        end
+    end
+    return boneCache
+end
+function EntityMeta:GetBoneCount() if isHero(self) then return #VB end return 0 end
+function EntityMeta:LookupBone(name) if isHero(self) then return VBI[tostring(name)] end return H.ent_bone(self.__id, tostring(name)) end
+function EntityMeta:GetBoneName(i) if isHero(self) and VB[(i or 0) + 1] then return "ValveBiped.Bip01_" .. VB[i + 1] end return "__INVALIDBONE__" end
+function EntityMeta:GetBoneParent(i) if isHero(self) then return VBP[(i or 0) + 1] or -1 end return -1 end
+function EntityMeta:GetBoneMatrix(b)
+    if isHero(self) then
+        if boneSet and boneSet[b] then return Matrix(boneSet[b]) end
+        local m = heroBones(self)[b or 0]
+        return m and Matrix(m) or nil
+    end
+    local p, a = self:GetBonePosition(b) return Matrix and Matrix({ p = p, a = a }) or nil
+end
+function EntityMeta:SetBoneMatrix(b, m) if isHero(self) and boneSet and b and m then boneSet[b] = Matrix(m) end end
+function EntityMeta:GetBonePosition(b)
+    if isHero(self) then local m = self:GetBoneMatrix(b) if m then return m:GetTranslation(), m:GetAngles() end return Vector(), Angle() end
+    local x, y, z, p, yw, r = H.ent_bonepos(self.__id, b or 0) return V(x, y, z), A(p, yw, r)
+end
+function EntityMeta:SetupBones() end
+function EntityMeta:InvalidateBoneCache() end
+function EntityMeta:SetLOD() end
+-- ManipulateBone*: an angle and offset in the bone's own frame, kept till changed
+function EntityMeta:ManipulateBoneAngles(b, a) local t = rawget(self, "__mang") or {} rawset(self, "__mang", t) t[b] = a end
+function EntityMeta:ManipulateBonePosition(b, v) local t = rawget(self, "__mpos") or {} rawset(self, "__mpos", t) t[b] = v end
 function EntityMeta:ManipulateBoneScale() end
-function EntityMeta:GetManipulateBonePosition() return Vector() end
-function EntityMeta:GetManipulateBoneAngles() return Angle() end
+function EntityMeta:ManipulateBoneJiggle() end
+function EntityMeta:GetManipulateBonePosition(b) local t = rawget(self, "__mpos") return t and t[b] and Vector(t[b]) or Vector() end
+function EntityMeta:GetManipulateBoneAngles(b) local t = rawget(self, "__mang") return t and t[b] and Angle(t[b]) or Angle() end
 function EntityMeta:GetManipulateBoneScale() return Vector(1, 1, 1) end
-function EntityMeta:GetBoneCount() return 0 end
-function EntityMeta:LookupBone(name) return H.ent_bone(self.__id, tostring(name)) end
-function EntityMeta:GetBonePosition(b) local x, y, z, p, yw, r = H.ent_bonepos(self.__id, b or 0) return V(x, y, z), A(p, yw, r) end
-function EntityMeta:GetBoneMatrix(b) local p, a = self:GetBonePosition(b) return Matrix and Matrix({ p = p, a = a }) or nil end
-function EntityMeta:GetBoneName() return "" end
-function EntityMeta:GetBoneParent() return -1 end
+function EntityMeta:HasBoneManipulations() return rawget(self, "__mang") ~= nil or rawget(self, "__mpos") ~= nil end
+-- (each frame, after his animation) what the addons did to his bones: { bone, 12 numbers (forward, left, up, pos) }...
+function __gmod_bones(id)
+    local e = ents_by_id[id]
+    if not e then return nil end
+    local cbs = rawget(e, "__callbacks")
+    local list = cbs and cbs.BuildBonePositions
+    local mang, mpos = rawget(e, "__mang"), rawget(e, "__mpos")
+    local any = (list and next(list)) or (mang and next(mang)) or (mpos and next(mpos))
+    if not any then return nil end
+    boneSet = {}
+    if mang or mpos then
+        for i = 0, #VB - 1 do
+            local a, p = mang and mang[i], mpos and mpos[i]
+            if (a and (a.p ~= 0 or a.y ~= 0 or a.r ~= 0)) or (p and (p.x ~= 0 or p.y ~= 0 or p.z ~= 0)) then
+                local m = e:GetBoneMatrix(i)
+                if m then
+                    if p then m:Translate(p) end
+                    if a then m:Rotate(a) end
+                    boneSet[i] = m
+                end
+            end
+        end
+    end
+    if list then
+        for _, fn in pairs(list) do
+            local ok, err = pcallSide(true, fn, e, #VB)
+            if not ok then H.log("[BuildBonePositions] " .. tostring(err)) end
+        end
+    end
+    local out, n = {}, 0
+    for i = 0, #VB - 1 do
+        local m = boneSet[i]
+        if m then
+            local t = m.m
+            out[n + 1] = i
+            out[n + 2], out[n + 3], out[n + 4] = t[1], t[5], t[9]
+            out[n + 5], out[n + 6], out[n + 7] = t[2], t[6], t[10]
+            out[n + 8], out[n + 9], out[n + 10] = t[3], t[7], t[11]
+            out[n + 11], out[n + 12], out[n + 13] = t[4], t[8], t[12]
+            n = n + 13
+        end
+    end
+    boneSet = nil
+    return out
+end
 function EntityMeta:LookupAttachment(name) return tonumber(H.ent_attach(self.__id, tostring(name))) or 0 end
 function EntityMeta:GetAttachment(i) local x, y, z, p, yw, r = H.ent_attachpos(self.__id, i or 1) if x == nil then return nil end return { Pos = V(x, y, z), Ang = A(p, yw, r) } end
 function EntityMeta:GetAttachments() return {} end
@@ -1490,6 +1647,8 @@ local function nwset(self, k, v) self.__nw[k] = v end
 for _, ty in ipairs({ "Bool", "Int", "Float", "String", "Vector", "Angle", "Entity", "VarProxy", "Var" }) do
     EntityMeta["GetNW" .. ty] = function(self, k, d) if d == nil then if ty == "Bool" then d = false elseif ty == "Int" or ty == "Float" then d = 0 elseif ty == "String" then d = "" end end return nwget(self, k, d) end
     EntityMeta["SetNW" .. ty] = function(self, k, v) nwset(self, k, v) end
+    EntityMeta["GetNW2" .. ty] = EntityMeta["GetNW" .. ty]
+    EntityMeta["SetNW2" .. ty] = EntityMeta["SetNW" .. ty]
     EntityMeta["GetNW2" .. ty] = EntityMeta["GetNW" .. ty]
     EntityMeta["SetNW2" .. ty] = EntityMeta["SetNW" .. ty]
     EntityMeta["GetNetworked" .. ty] = EntityMeta["GetNW" .. ty]
@@ -2234,10 +2393,14 @@ local function resolved(name, depth)
     return t
 end
 -- the weapon_base and any base not in an addon: Garry's Mod's own base, minimal
+local missingBases
 function __baseClass(base, depth)
     base = tostring(base):lower()
     if wepClasses[base] then return resolved(base, depth) end
-    if base == "weapon_base" or base == "weapon_cs_base" then return __weaponBase end
+    if base == "weapon_base" or base == "weapon_cs_base" or base == "" or base == "nil" then return __weaponBase end
+    -- a base from another addon that isn't here (ARC9, ArcCW, CW 2.0, MW Base...): said once, Garry's Mod's own used
+    missingBases = missingBases or {}
+    if not missingBases[base] then missingBases[base] = true H.log("[" .. base .. "] this weapon base isn't in your addons: subscribe to it too (its weapons need it)") end
     return __weaponBase
 end
 function weapons.Get(name) local t = resolved(name) return t and table.Copy(t) end
@@ -2497,7 +2660,7 @@ function __gmod_weapon_list()
                 tostring(t.WorldModel or ""), tostring(t.ViewModel or ""), tostring(t.MuzzleAttachment or "1"),
                 tostring(t.Primary and t.Primary.Damage or 0), tostring(t.Primary and (t.Primary.RPM or (t.Primary.Delay and 60 / t.Primary.Delay)) or 0),
                 tostring(t.Primary and t.Primary.ClipSize or -1), tostring(t.Primary and (t.Primary.NumShots or t.Primary.NumberofShots) or 1),
-                tostring(t.Primary and t.Primary.Automatic and 1 or 0) }, "\t")
+                tostring(t.Primary and t.Primary.Automatic and 1 or 0), tostring(rawget(wepClasses[n] or {}, "Base") or ""):lower() }, "\t")
         end
     end
     return table.concat(lines, "\n")
@@ -2584,10 +2747,10 @@ function MV:KeyPressed(k) return bit32.band(self.cmd.b, k) ~= 0 and bit32.band(s
 function MV:KeyReleased(k) return bit32.band(self.cmd.b, k) == 0 and bit32.band(self.last, k) ~= 0 end
 function MV:KeyWasDown(k) return bit32.band(self.last, k) ~= 0 end
 function MV:AddKey(k) self.cmd.b = bit32.bor(self.cmd.b, k) end
-function MV:GetVelocity() return self.ply:GetVelocity() end
-function MV:SetVelocity() end
-function MV:GetOrigin() return self.ply:GetPos() end
-function MV:SetOrigin() end
+function MV:GetVelocity() return self.vel and Vector(self.vel) or self.ply:GetVelocity() end
+function MV:SetVelocity(v) if v then self.vel = Vector(v) end end
+function MV:GetOrigin() return self.org and Vector(self.org) or self.ply:GetPos() end
+function MV:SetOrigin(v) if v then self.org = Vector(v) end end
 function MV:GetAngles() return self.cmd:GetViewAngles() end
 function MV:SetAngles() end
 function MV:GetMoveAngles() return self.cmd:GetViewAngles() end
@@ -2600,7 +2763,8 @@ function MV:GetForwardSpeed() return self.cmd.fwd or 0 end
 function MV:SetForwardSpeed(v) self.cmd.fwd = v end
 function MV:GetSideSpeed() return self.cmd.side or 0 end
 function MV:SetSideSpeed(v) self.cmd.side = v end
-function MV:GetUpSpeed() return 0 end
+function MV:GetUpSpeed() return self.cmd.up or 0 end
+function MV:SetUpSpeed(v) self.cmd.up = v end
 function MV:GetImpulseCommand() return 0 end
 local cmdN = 0
 function __gmod_weapon_frame(id)
@@ -2618,8 +2782,13 @@ function __gmod_weapon_frame(id)
         local mv = setmetatable({ cmd = cmd, last = last or 0, ply = o }, MV)
         hook.Run("StartCommand", o, cmd)
         hook.Run("SetupMove", o, mv, cmd)
-        hook.Run("Move", o, mv)
+        local owned = hook.Run("Move", o, mv)
         hook.Run("FinishMove", o, mv)
+        -- where a hook moved him (flight), or stopped him: on him
+        if owned or mv.org or mv.vel then
+            local g, v = mv.org, mv.vel
+            H.ply_move(owned and true or false, g and g.x, g and g.y, g and g.z, v and v.x, v and v.y, v and v.z)
+        else H.ply_move(false) end
         hook.Run("PlayerTick", o, mv)
         hook.Run("PlayerPostThink", o)
         if not ents_by_id[id] then return end
@@ -2695,6 +2864,16 @@ function __gmod_frame()
             end
         end
     end
+    -- the world's drawing hooks, as the client (beams, auras, marks: what addons draw over the world)
+    local lp = LocalPlayer()
+    if lp then
+        hook.Run("PrePlayerDraw", lp, 0)
+        hook.Run("PostPlayerDraw", lp, 0)
+    end
+    hook.Run("PostDrawOpaqueRenderables", false, false, false)
+    hook.Run("PreDrawTranslucentRenderables", false, false, false)
+    hook.Run("PostDrawTranslucentRenderables", false, false, false)
+    hook.Run("PostDrawEffects")
     runEffects()
     flushParticles()
 end
