@@ -236,6 +236,7 @@ public partial class Game
                     found.AddRange(Directory.GetFiles(gmodDir, "*.vrm", SearchOption.AllDirectories));
                 }
             }
+            GmodWeaponsLookAgain(); // (the weapons' addons too, when there are new ones: Gmod/GmodWeapons.cs)
             // an addon with several maps: each of them
             var listed = new List<string>();
             foreach (var f in found)

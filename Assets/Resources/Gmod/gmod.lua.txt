@@ -677,6 +677,7 @@ function CVM:IsFlagSet() return false end
 local cvDefaults = {
     sv_cheats = 0, sv_gravity = 600, host_timescale = 1, sbox_godmode = 0, ai_disabled = 0, gmod_physiterations = 4,
     M9KWeaponStrip = 0, M9KDisablePenetration = 0, M9KDynamicRecoil = 1, M9KGasEffect = 1, M9KDefaultClip = -1,
+    cl_tfa_ironsights_toggle = 0, cl_tfa_ironsights_resight = 1,
     M9KDamageMultiplier = 1, M9KUniqueSlots = 1, M9KAmmoDetonation = 1, M9KExplosiveNerveGas = 1, M9KDisableHolster = 1,
 }
 function CreateConVar(name, value, flags, help, lo, hi)
@@ -1009,6 +1010,43 @@ function draw.DrawText(s, font, x, y, c, ax) return draw.SimpleText(s, font, x, 
 function draw.Text(t) return draw.SimpleText(t.text, t.font, t.pos[1], t.pos[2], t.color, t.xalign, t.yalign) end
 function draw.NoTexture() hudMat = "" end
 function draw.GetFontHeight(f) local t = fonts[f] return (t and t.size) or 16 end
+-- what effects and entities draw in the world (render.*): the sandbox draws it this frame, with the material's
+-- texture (beams, sprites, quads)
+local renderMat = ""
+local function rgba(c) if type(c) ~= "table" then return 255, 255, 255, 255 end return c.r or c[1] or 255, c.g or c[2] or 255, c.b or c[3] or 255, c.a or c[4] or 255 end
+function render.SetMaterial(m) renderMat = type(m) == "table" and (m.name or "") or tostring(m or "") end
+function render.DrawBeam(a, b, w, u0, u1, c)
+    if not a or not b then return end
+    local r, g, bl, al = rgba(c)
+    H.beam(renderMat, a.x, a.y, a.z, b.x, b.y, b.z, w or 1, u0 or 0, u1 or 1, r, g, bl, al)
+end
+function render.DrawSprite(p, w, h, c)
+    if not p then return end
+    local r, g, b, a = rgba(c)
+    H.sprite(renderMat, p.x, p.y, p.z, w or 1, h or w or 1, r, g, b, a)
+end
+function render.DrawQuadEasy(p, n, w, h, c, rot)
+    if not p or not n then return end
+    local r, g, b, a = rgba(c)
+    H.quad(renderMat, p.x, p.y, p.z, n.x, n.y, n.z, w or 1, h or 1, r, g, b, a, rot or 0)
+end
+function render.DrawQuad(p1, p2, p3, p4, c)
+    if not (p1 and p2 and p3 and p4) then return end
+    local r, g, b, a = rgba(c)
+    H.quad4(renderMat, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z, p4.x, p4.y, p4.z, r, g, b, a)
+end
+local beamPts
+function render.StartBeam() beamPts = {} end
+function render.AddBeam(p, w, tc, c) if beamPts and p then beamPts[#beamPts + 1] = { p = p, w = w or 1, tc = tc or 0, c = c } end end
+function render.EndBeam()
+    if not beamPts then return end
+    for i = 2, #beamPts do
+        local a, b = beamPts[i - 1], beamPts[i]
+        render.DrawBeam(a.p, b.p, (a.w + b.w) / 2, a.tc, b.tc, b.c or a.c)
+    end
+    beamPts = nil
+end
+function render.DrawLine(a, b, c) render.SetMaterial("") render.DrawBeam(a, b, 0.5, 0, 1, c) end
 function render.GetScreenEffectTexture() return Material("_rt_FullFrameFB"):GetTexture() end
 function render.GetLightColor() return Vector(1, 1, 1) end
 function render.GetDXLevel() return 95 end
@@ -1269,11 +1307,28 @@ function EntityMeta:TakePhysicsDamage() end
 function EntityMeta:DispatchTraceAttack(di, tr) self:TakeDamageInfo(di) end
 function EntityMeta:Ignite(t) H.ent_ignite(self.__id, t or 5) end
 function EntityMeta:Extinguish() H.ent_ignite(self.__id, 0) end
-function EntityMeta:Fire(input, param, delay) end
+-- an engine entity's inputs: env_explosion's Explode (its look and sound; its damage is iMagnitude's, often 0)
+function EntityMeta:Fire(input, param, delay)
+    local cls = tostring(rawget(self, "__classname") or ""):lower()
+    local inp = tostring(input or ""):lower()
+    local function go()
+        if cls == "env_explosion" and inp == "explode" then
+            local p = self:GetPos()
+            local ed = EffectData() ed:SetOrigin(p) ed:SetScale(1) ed:SetMagnitude(1)
+            util.Effect("Explosion", ed)
+            local mag = tonumber(rawget(self, "__kv_imagnitude") or 0) or 0
+            if mag > 0 then util.BlastDamage(self, self:GetOwner() or self, p, tonumber(rawget(self, "__kv_iradiusoverride") or 0) or mag * 2.5, mag) end
+            self:Remove()
+        elseif inp == "kill" then self:Remove()
+        end
+    end
+    local dl = tonumber(delay) or 0
+    if dl > 0 then timer.Simple(dl, go) else go() end
+end
 function EntityMeta:Input() end
 function EntityMeta:SetVar(k, v) local t = rawget(self, "__vars") or {} t[k] = v rawset(self, "__vars", t) end
 function EntityMeta:GetVar(k, d) local t = rawget(self, "__vars") local v = t and t[k] if v == nil then return d end return v end
-function EntityMeta:SetKeyValue(k, v) local kv = rawget(self, "__kv") or {} kv[k] = v rawset(self, "__kv", kv) end
+function EntityMeta:SetKeyValue(k, v) local kv = rawget(self, "__kv") or {} kv[k] = v rawset(self, "__kv", kv) rawset(self, "__kv_" .. tostring(k):lower(), v) end
 function EntityMeta:GetKeyValues() return rawget(self, "__kv") or {} end
 function EntityMeta:SetColor(c) rawset(self, "__color", c) H.ent_color(self.__id, c.r, c.g, c.b, c.a) end
 function EntityMeta:GetColor() return rawget(self, "__color") or Color(255, 255, 255) end
@@ -1285,7 +1340,7 @@ function EntityMeta:SetSkin(s) rawset(self, "__skin", s) end
 function EntityMeta:GetSkin() return rawget(self, "__skin") or 0 end
 function EntityMeta:SetBodygroup() end
 function EntityMeta:GetBodygroup() return 0 end
-function EntityMeta:DrawModel() end
+function EntityMeta:DrawModel() rawset(self, "__drew", true) end
 function EntityMeta:SetRenderMode() end
 function EntityMeta:GetRenderMode() return 0 end
 function EntityMeta:DrawShadow() end
@@ -1885,11 +1940,15 @@ function EntityMeta:__fire(b)
     local f, r, u = axes(dir:Angle())
     local inflictor = b.Inflictor or (self.GetActiveWeapon and self:GetActiveWeapon()) or self
     local ign = b.IgnoreEntity
+    local tname = tostring(b.TracerName or "Tracer")
+    local tfreq = b.Tracer or 1
+    local luaTracer = tfreq > 0 and __effectClasses[tname:lower()] ~= nil
+    local customImpact = inflictor and inflictor ~= self and type(inflictor.DoImpactEffect) == "function"
     for i = 1, num do
         local sx, sy = (math.random() + math.random() - 1) * spread.x, (math.random() + math.random() - 1) * spread.y
         local d = (dir + r * sx + u * sy):GetNormalized()
         local dist = b.Distance or 56756
-        local t = { H.bullet(attacker.__id or 0, inflictor and inflictor.__id or 0, src.x, src.y, src.z, d.x, d.y, d.z, dist, dmg, b.Force or 1, b.TracerName or "Tracer", b.Tracer or 1, ign and ign.__id or -1, b.HullSize or 0) }
+        local t = { H.bullet(attacker.__id or 0, inflictor and inflictor.__id or 0, src.x, src.y, src.z, d.x, d.y, d.z, dist, dmg, b.Force or 1, tname, tfreq, ign and ign.__id or -1, b.HullSize or 0, customImpact and 1 or 0, luaTracer and 1 or 0) }
         -- (hit, x, y, z, nx, ny, nz, ent, fraction, mattype, hitsky, hitworld, hitgroup)
         local tr = {
             Hit = t[1], HitPos = V(t[2], t[3], t[4]), HitNormal = V(t[5], t[6], t[7]), Entity = t[8] and ents_by_id[t[8]] or GetWorld(),
@@ -1898,6 +1957,18 @@ function EntityMeta:__fire(b)
             StartSolid = false, AllSolid = false, FractionLeftSolid = 0, PhysicsBone = 0, HitBox = 0, HitTexture = "",
             SurfaceProps = 0, MatType2 = 0, DispFlags = 0, Contents = 1,
         }
+        -- the bullet's tracer when it's an addon's own effect (Start: the gun, Origin: where it struck)
+        if luaTracer and (i - 1) % math.max(tfreq, 1) == 0 then
+            local ed = EffectData()
+            ed:SetStart(src) ed:SetOrigin(tr.HitPos) ed:SetEntity(inflictor) ed:SetAttachment(1) ed:SetScale(5000)
+            ed:SetNormal(d) ed:SetFlags(0)
+            util.Effect(tname, ed)
+        end
+        -- the weapon's own impact (DoImpactEffect true: no other)
+        if customImpact and tr.Hit and not tr.HitSky then
+            local ok, own = pcall(inflictor.DoImpactEffect, inflictor, tr, DMG_BULLET)
+            if not (ok and own) then H.impact(tr.HitPos.x, tr.HitPos.y, tr.HitPos.z, tr.HitNormal.x, tr.HitNormal.y, tr.HitNormal.z, d.x, d.y, d.z) end
+        end
         if b.Callback then
             local di = DamageInfo()
             di:SetDamage(dmg) di:SetAttacker(attacker) di:SetInflictor(inflictor) di:SetDamageType(DMG_BULLET)
@@ -1995,7 +2066,12 @@ function util.GetModelInfo() return {} end
 function util.GetSurfaceIndex() return 0 end
 function util.GetSurfacePropName() return "default" end
 function util.GetSurfaceData() return nil end
-function util.SpriteTrail() return nil end
+function util.SpriteTrail(ent, att, color, additive, sw, ew, life, texres, mat)
+    if not IsValid(ent) then return nil end
+    local r, g, b, a = rgba(color)
+    H.trail(ent.__id, tostring(mat or ""):gsub("%.vmt$", ""), sw or 8, ew or 0, life or 1, r, g, b, a)
+    return setmetatable({}, { __index = function(_, k) if k == "IsValid" then return function() return true end end return noop end })
+end
 function util.SharedRandom(name, lo, hi, seed) return math.Rand(lo, hi) end
 function util.CRC(s) s = tostring(s or "") local h = 0 for i = 1, #s do h = (h * 31 + s:byte(i)) % 4294967296 end return tostring(h) end
 function util.TableToJSON(t) return "{}" end
@@ -2234,13 +2310,18 @@ function __runEffect(name, data)
         local ok, err = pcallSide(true, c.Init, inst, data)
         if not ok then H.log("[effect " .. name .. ":Init] " .. tostring(err)) end
     end
-    if c.Think then liveEffects[#liveEffects + 1] = { inst = inst, c = c, until_ = CurTime() + 10 } elseif id then ents_by_id[id] = nil H.ent_remove(id) end
+    if c.Think or c.Render then liveEffects[#liveEffects + 1] = { inst = inst, c = c, until_ = CurTime() + 10 } elseif id then ents_by_id[id] = nil H.ent_remove(id) end
 end
 local function runEffects()
     if #liveEffects == 0 then return end
     local keep = {}
     for _, e in ipairs(liveEffects) do
-        local ok, more = pcallSide(true, e.c.Think, e.inst)
+        local ok, more = true, false
+        if e.c.Think then ok, more = pcallSide(true, e.c.Think, e.inst) end
+        if ok and e.c.Render then
+            local rok, err = pcallSide(true, e.c.Render, e.inst)
+            if not rok then H.log("[effect " .. tostring(rawget(e.inst, "__classname")) .. ":Render] " .. tostring(err)) more = false end
+        end
         if ok and more and CurTime() < e.until_ then keep[#keep + 1] = e
         else local id = rawget(e.inst, "__id") if id and id > 0 then ents_by_id[id] = nil H.ent_remove(id) end end
     end
@@ -2598,6 +2679,22 @@ function __gmod_frame()
             end
         end
     end
+    -- what they draw (ENT:Draw, as the client): a Draw that never draws the model hides it
+    for id, e in pairs(ents_by_id) do
+        if id ~= 0 and e.__kind == "Entity" and rawget(e, "__class") then
+            local d = e.Draw
+            if type(d) == "function" then
+                rawset(e, "__drew", false)
+                local ok, err = pcallSide(true, d, e, 0)
+                if not ok then
+                    H.log("[" .. tostring(e.__classname) .. ":Draw] " .. tostring(err))
+                    rawset(e, "__drew", true)
+                end
+                local drew = rawget(e, "__drew") and true or false
+                if rawget(e, "__shown") ~= drew then rawset(e, "__shown", drew) H.ent_hide(id, not drew) end
+            end
+        end
+    end
     runEffects()
     flushParticles()
 end
@@ -2629,6 +2726,16 @@ function gmod.GetGamemode() return GAMEMODE end
 gamemode = stublib({})
 function gamemode.Get() return GAMEMODE end
 function gamemode.Call(ev, ...) return hook.Run(ev, ...) end
+
+-- Garry's Mod's other libraries (Workshop, spawn menu, ...): functions that do nothing
+for _, n in ipairs({ "achievements", "ai", "ai_schedule", "ai_task", "chat", "cleanup", "constraint", "construct", "controlpanel",
+        "cookie", "debugoverlay", "derma", "dragndrop", "drive", "duplicator", "frame_blend", "gameevent", "gmsave", "gui", "halo",
+        "hammer", "http", "input", "killicon", "language", "list", "markup", "matproxy", "menu", "menubar", "mesh", "motionsensor",
+        "navmesh", "notification", "numpad", "physenv", "player_manager", "presets", "properties", "resource", "saverestore",
+        "search", "serverlist", "spawnmenu", "sql", "steamworks", "system", "team", "undo", "utf8", "video", "widgets", "vgui",
+        "engine", "player", "ents", "game", "os" }) do
+    if rawget(_G, n) == nil then rawset(_G, n, stublib({})) end
+end
 
 -- the world: entity 0 (not valid, as in Garry's Mod, but there)
 makeEnt(0, "Entity", "worldspawn", nil)

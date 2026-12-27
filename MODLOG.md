@@ -1357,3 +1357,29 @@ files (default.xex, the three exported files, the archives) are picked by the la
   decoded natively; zoom: SetFOV on the camera; ViewPunch/SetEyeAngles on the hero's camera.
 - Checked: C# type-checked (Roslyn, Unity 2021 reference assemblies) with the whole game; Lua run under mono. Not yet
   seen in Unity: CI's build is the first.
+
+## GMod weapons, round 2: Mods > Weapons, what they draw, scopes, the view model's look (27 Dec 2026)
+- **The user's addon** (Robotboy655's Nyan Gun): its server half stopped at `resource.AddWorkshop` (no `resource` library);
+  its tracer and impact are its own Lua effects drawn with render.DrawBeam / DrawQuadEasy, its bomb is drawn by ENT:Draw
+  and leaves a util.SpriteTrail, its models are HL2's (w_smg1, c_smg1, a suitcase) from Garry's Mod's own packs.
+  Now: Garry's Mod's other libraries answer with do-nothing functions; FireBullets runs a TracerName that's an addon's
+  effect (Start, Origin, Entity, Attachment) and the weapon's DoImpactEffect; effects' Render and entities' Draw run
+  each frame as the client (a Draw that never calls DrawModel hides the model); render.SetMaterial/DrawBeam/
+  DrawSprite/DrawQuadEasy/DrawQuad/StartBeam, util.SpriteTrail, env_explosion's Explode, SetKeyValue are real.
+- **Drawn here** (Gmod/GmodDraw.cs): one mesh a texture a frame (Graphics.DrawMesh, Hidden/Delirium/Fx, the vmt's
+  $additive), the addon's textures (.vmt -> $basetexture's .vtf via the new dvtf_decode, or .png); the HUD (surface.*,
+  draw.*: rects, lines, textured rects, text) in screen pixels under the hero's buttons: M9K's sniper scopes draw
+  their scope/gdcw_* overlays; a weapon that draws its own crosshair hides the dot.
+- **Addons**: unpacked with their materials now (not materials/models/: those stay in the .gma with the model). Looked
+  for in the same folders as maps and player models (the GMod folder, the files folder, the mods folder, the app's
+  folder), every subfolder however deep, a folder that can't be read passed over; read again when RefreshFiles finds
+  the set changed (a folder picked, Refresh, a new addon). A model in no addon is looked for in Garry's Mod's own
+  packs and loose folders under those folders (and the GarrysMod install above an addons folder on a PC).
+- **The look in his hand**: the view model's gun (native: "!v:" before the muzzle name) with its arms and hands left
+  out (triangles whose heaviest bone is an arm's, hand/arm/glove/sleeve materials), its long axis snapped to the
+  model's nearest axis (view models are made along them), the grip its right hand bone (or the middle of what hangs
+  below the bore in its back half); the world model when there's none. Checked: M9K AK-47 (CS:S arms), TFA MP5, Desert
+  Eagle, Glock: level, no arms.
+- **Controls**: Models is Mods, with a third tab, Weapons: the addons' weapons with their spawn-menu icons
+  (materials/entities/<class>.png) and names, Take it. The hero's Aim button with a GMod weapon toggles its right button
+  held (sights, scopes); TFA's sights set to hold. Interact > Weapon just says where they are.

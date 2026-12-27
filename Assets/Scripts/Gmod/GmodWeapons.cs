@@ -82,6 +82,11 @@ public partial class Game
     string gwNote = "";
     Thread gwThread;
     readonly List<string> gwRoots = new List<string>();                 // the unpacked addons' folders
+    readonly List<string> gwContent = new List<string>();               // where models' files are looked for besides an addon (packs, loose folders)
+    readonly Dictionary<string, string> gwAddonOf = new Dictionary<string, string>(); // an unpacked folder -> its .gma
+    readonly List<string> gwBad = new List<string>();                   // addons that couldn't be read, and why
+    string gwSignature = "";
+    volatile bool gwRescan;
     readonly Dictionary<string, string> gwModelGma = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // "models/x.mdl" -> its .gma
     int gwMainThread;
     bool OnMain => Thread.CurrentThread.ManagedThreadId == gwMainThread;
@@ -108,6 +113,7 @@ public partial class Game
         public Rigidbody Body;
         public GameObject Look;
         public bool Physics, Hidden;
+        public float Radius;
         public Vector3 Vel;          // without physics: moved by its velocity
         public int MoveType;
         public float Health = 100f;
@@ -144,15 +150,74 @@ public partial class Game
         var lib = Resources.Load<TextAsset>("Gmod/gmod");
         if (lib == null) { gwState = 3; gwNote = "no Garry's Mod library in the build"; return; }
         string text = lib.text;
-        var roots = new List<string>();
-        if (!string.IsNullOrEmpty(gmodDir)) roots.Add(gmodDir);
-        roots.Add(ModsDir());
-        roots.Add(Application.persistentDataPath);
+        var roots = GwSearchRoots();
         string cache = Path.Combine(Application.temporaryCachePath, "gmod");
+        // Garry's Mod's own content (its packs: c_ models, HL2's), when the folder's in a GarrysMod install (a PC)
+        gwContent.Clear();
+        foreach (string r in roots) gwContent.Add(r);
+        try
+        {
+            if (!string.IsNullOrEmpty(gmodDir))
+            {
+                var up = Directory.GetParent(gmodDir.TrimEnd('/', '\\'));
+                var top = up?.Parent;
+                if (up != null && top != null && up.Name.Equals("garrysmod", StringComparison.OrdinalIgnoreCase)) gwContent.Add(top.FullName);
+            }
+        }
+        catch (Exception) { }
         gwState = 1;
         gwNote = "reading your addons...";
         gwThread = new Thread(() => GwLoad(text, roots, cache)) { IsBackground = true, Name = "GMod weapons" };
         gwThread.Start();
+    }
+
+    // where the addons are looked for: the same folders as the maps and player models (Models.cs), every subfolder
+    List<string> GwSearchRoots()
+    {
+        var roots = new List<string>();
+        if (!string.IsNullOrEmpty(gmodDir)) roots.Add(gmodDir);
+        if (!string.IsNullOrEmpty(filesDir)) roots.Add(filesDir);
+        roots.Add(ModsDir());
+        roots.Add(Application.persistentDataPath);
+        return roots;
+    }
+
+    // every .gma under the folders, and every addon folder as it came (lua/weapons or lua/entities in it), however deep;
+    // a folder that can't be read is passed over, not the rest
+    static void GwWalk(List<string> roots, List<string> gmas, List<string> dirs, string skip)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var stack = new Stack<(string dir, int depth)>();
+        foreach (string r in roots) if (!string.IsNullOrEmpty(r) && Directory.Exists(r)) stack.Push((r, 0));
+        while (stack.Count > 0)
+        {
+            var (d, depth) = stack.Pop();
+            string full;
+            try { full = Path.GetFullPath(d).TrimEnd('/', '\\'); } catch (Exception) { continue; }
+            if (!seen.Add(full) || (skip != null && full.StartsWith(skip, StringComparison.OrdinalIgnoreCase))) continue;
+            try { foreach (string f in Directory.GetFiles(d, "*.gma")) if (!gmas.Contains(f)) gmas.Add(f); } catch (Exception) { }
+            try
+            {
+                if (Directory.Exists(Path.Combine(d, "lua", "weapons")) || Directory.Exists(Path.Combine(d, "lua", "entities")))
+                {
+                    if (!dirs.Contains(d)) dirs.Add(d);
+                    continue; // (an addon: not into its own folders)
+                }
+            }
+            catch (Exception) { }
+            if (depth >= 12) continue;
+            try { foreach (string sub in Directory.GetDirectories(d)) stack.Push((sub, depth + 1)); } catch (Exception) { }
+        }
+    }
+
+    // what's there now (file, size, date): to see when it changed
+    static string GwSignature(List<string> gmas, List<string> dirs)
+    {
+        var parts = new List<string>();
+        foreach (string g in gmas) { try { var fi = new FileInfo(g); parts.Add(g + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks); } catch (Exception) { parts.Add(g); } }
+        foreach (string d in dirs) parts.Add(d);
+        parts.Sort(StringComparer.Ordinal);
+        return string.Join("\n", parts.ToArray());
     }
 
     void GwLoad(string text, List<string> roots, string cache)
@@ -161,18 +226,8 @@ public partial class Game
         {
             var found = new List<string>();
             var dirs = new List<string>();
-            foreach (string r in roots)
-            {
-                if (string.IsNullOrEmpty(r) || !Directory.Exists(r)) continue;
-                try
-                {
-                    foreach (string f in Directory.EnumerateFiles(r, "*.gma", SearchOption.AllDirectories)) if (!found.Contains(f)) found.Add(f);
-                    // an addon as it came: a folder with lua/weapons or lua/entities in it
-                    foreach (string d in Directory.EnumerateDirectories(r))
-                        if (Directory.Exists(Path.Combine(d, "lua", "weapons")) || Directory.Exists(Path.Combine(d, "lua", "entities"))) dirs.Add(d);
-                }
-                catch (Exception) { }
-            }
+            GwWalk(roots, found, dirs, cache);
+            gwSignature = GwSignature(found, dirs);
             Directory.CreateDirectory(cache);
             int done = 0;
             foreach (string g in found)
@@ -184,11 +239,14 @@ public partial class Game
                 foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
                 string dir = Path.Combine(cache, name + "_" + fi.Length + "_" + (fi.LastWriteTimeUtc.Ticks / 10000000));
                 string list = Path.Combine(dir, "_files.txt");
-                if (!File.Exists(list))
+                string ver = Path.Combine(dir, "_v2");
+                if (!File.Exists(list) || !File.Exists(ver))
                 {
                     try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch (Exception) { }
-                    int n = dgma_extract(Z(g), Z("lua/|sound/"), Z(dir));
-                    if (n < 0) { Debug.LogWarning("[GMod] " + g + ": " + NativeError()); continue; }
+                    // its Lua, sounds and pictures (not its models' textures: they're read from the .gma with the model)
+                    int n = dgma_extract(Z(g), Z("lua/|sound/|materials/|!materials/models/"), Z(dir));
+                    if (n < 0) { Debug.LogWarning("[GMod] " + g + ": " + NativeError()); gwBad.Add(Path.GetFileName(g) + ": " + NativeError()); continue; }
+                    try { File.WriteAllText(ver, "2"); } catch (Exception) { }
                 }
                 string[] files;
                 try { files = File.ReadAllLines(list); } catch (Exception) { continue; }
@@ -198,7 +256,7 @@ public partial class Game
                     if (f.StartsWith("lua/weapons/") || f.StartsWith("lua/entities/") || f.StartsWith("lua/effects/")) lua = true;
                     if (f.EndsWith(".mdl") && f.StartsWith("models/")) lock (gwModelGma) if (!gwModelGma.ContainsKey(f)) gwModelGma[f] = g;
                 }
-                if (lua) dirs.Add(dir);
+                if (lua) { dirs.Add(dir); lock (gwAddonOf) gwAddonOf[dir] = g; }
             }
             // the model's in an addon folder as it came: under it
             foreach (string d in dirs)
@@ -311,39 +369,146 @@ public partial class Game
     }
     const string kPrefGmodGun = "delirium.gmodGun";
 
+    // (RefreshFiles: a folder picked, Refresh, an addon added) the addons looked at again on a thread: read again
+    // when they've changed
+    void GmodWeaponsLookAgain()
+    {
+        if (gwState == 0 || gwState == 1) return;
+        var roots = GwSearchRoots();
+        string cache = Path.Combine(Application.temporaryCachePath, "gmod");
+        string was = gwSignature;
+        new Thread(() =>
+        {
+            try
+            {
+                var g = new List<string>(); var d = new List<string>();
+                GwWalk(roots, g, d, cache);
+                if (GwSignature(g, d) != was) gwRescan = true;
+            }
+            catch (Exception) { }
+        }) { IsBackground = true, Name = "GMod addons look" }.Start();
+    }
+
+    // the Lua made again from the addons there now (the weapon in hand put away, the game's own guns kept)
+    void GwRescanNow()
+    {
+        gwRescan = false;
+        if (gw != null && gwWeaponEnt >= 0) gw.Call("__gmod_holster", gwWeaponEnt);
+        gwWeaponEnt = -1;
+        gwWeaponClass = null;
+        GmodWeaponsReset();
+        string keep = weapon < kGuns.Length ? kGuns[weapon].Swep : null;
+        if (kBuiltinGuns > 0 && kGuns.Length > kBuiltinGuns)
+        {
+            Array.Resize(ref kGuns, kBuiltinGuns);
+            weapons = new string[kGuns.Length];
+            weaponLabels = new string[kGuns.Length];
+            for (int k = 0; k < kGuns.Length; k++) { weapons[k] = kGuns[k].Name; weaponLabels[k] = kGuns[k].Label; }
+            LoadGuns();
+        }
+        if (keep != null) { weapon = 1; PlayerPrefs.SetString(kPrefGmodGun, keep); }
+        gw = null;
+        gwListed = false;
+        gwState = 0;
+        lock (gwRoots) gwRoots.Clear();
+        lock (gwModelGma) gwModelGma.Clear();
+        lock (gwAddonOf) gwAddonOf.Clear();
+        gwBad.Clear();
+        gwIcons.Clear();
+        gwTex.Clear();
+        GmodWeaponsStart();
+    }
+
     // ------------------------------------------------------------------ the menu
     void GmodWeaponsMenu()
     {
         GmodWeaponsStart();
         Head("Garry's Mod weapons");
-        if (gwState != 2 || gwCategories.Length == 0)
+        var g = kGuns[weapon % kGuns.Length];
+        Info((g.Swep != null && heroThrow == 0 ? "In hand: " + g.Label + ". " : "") + "Pick them in Mods > Weapons" + (gwNote != "" ? " (" + gwNote + ")." : "."));
+    }
+
+    // Mods > Weapons: every weapon of your addons, its icon and name (Garry's Mod's spawn menu), the one touched on the
+    // right with Take it
+    string gwBrowserSel;
+    Vector2 gwBrowserScroll;
+    void GwWeaponsBrowser(Rect grid, Rect detail)
+    {
+        var e = Event.current;
+        string q = browserSearch.Trim().ToLowerInvariant();
+        var list = new List<int>();
+        for (int k = kBuiltinGuns > 0 ? kBuiltinGuns : kGuns.Length; k < kGuns.Length; k++)
         {
-            Info(gwState == 3 ? gwNote : gwNote == "" ? "reading your addons..." : gwNote);
-            if (gwState == 3 && GUILayout.Button("Look again")) { gwState = 0; gwListed = false; }
-            return;
+            var g = kGuns[k];
+            if (g.Swep == null) continue;
+            if (q != "" && !g.Label.ToLowerInvariant().Contains(q) && !(g.Category ?? "").ToLowerInvariant().Contains(q) && !g.Swep.Contains(q)) continue;
+            list.Add(k);
         }
-        Info(gwNote + ". Fire: its attack; Alt: its second (sights, a scope); Reload. On a PC: F, the right button, R.");
-        int c = Grid(gwCategories, 2, gwCategory);
-        if (c >= 0) gwCategory = c;
-        string cat = gwCategories[Mathf.Clamp(gwCategory, 0, gwCategories.Length - 1)];
-        var idx = new List<int>();
-        for (int k = kBuiltinGuns; k < kGuns.Length; k++) if (kGuns[k].Category == cat) idx.Add(k);
-        var labels = new string[idx.Count];
-        int sel = -1;
-        for (int k = 0; k < idx.Count; k++) { labels[k] = kGuns[idx[k]].Label; if (idx[k] == weapon % kGuns.Length && heroThrow == 0) sel = k; }
-        int p = Grid(labels, 2, sel);
-        if (p >= 0)
+        list.Sort((a, b) => { int c = string.Compare(kGuns[a].Category, kGuns[b].Category, StringComparison.OrdinalIgnoreCase); return c != 0 ? c : string.Compare(kGuns[a].Label, kGuns[b].Label, StringComparison.OrdinalIgnoreCase); });
+        string status = gwState == 1 ? gwNote : gwState == 3 ? gwNote : gwState == 2 ? gwNote + (gw != null && gw.Errors > 0 ? " · " + gw.Errors + " Lua errors (the Console)" : "") : "";
+        if (gwBad.Count > 0) status += " · couldn't read: " + string.Join(", ", gwBad.ToArray());
+        if (status != "")
         {
-            weapon = idx[p];
+            GUI.Label(new Rect(grid.x, grid.y, grid.width, 22f), status, dim);
+            grid.y += 24f;
+            grid.height -= 24f;
+        }
+        int per = Mathf.Max(1, Mathf.FloorToInt((grid.width - 14f) / (kTileW + 8f)));
+        float contentH = Mathf.Ceil(list.Count / (float)per) * (kTileH + 8f) + 8f;
+        if (e.type == EventType.MouseDrag && grid.Contains(e.mousePosition) && Mathf.Abs(e.delta.y) > Mathf.Abs(e.delta.x))
+        {
+            gwBrowserScroll.y = Mathf.Clamp(gwBrowserScroll.y - e.delta.y, 0f, Mathf.Max(0f, contentH - grid.height));
+            e.Use();
+        }
+        gwBrowserScroll = GUI.BeginScrollView(grid, gwBrowserScroll, new Rect(0f, 0f, grid.width - 16f, contentH), false, true, GUIStyle.none, GUI.skin.verticalScrollbar);
+        for (int i = 0; i < list.Count; i++)
+        {
+            var r = new Rect((i % per) * (kTileW + 8f), (i / per) * (kTileH + 8f), kTileW, kTileH);
+            if (r.yMax < gwBrowserScroll.y - 10f || r.y > gwBrowserScroll.y + grid.height + 10f) continue;
+            var g = kGuns[list[i]];
+            if (GUI.Button(r, GUIContent.none, g.Swep == gwBrowserSel ? btnOn : btn)) gwBrowserSel = g.Swep;
+            var pic = new Rect(r.x + 6f, r.y + 6f, r.width - 12f, r.width - 12f);
+            var icon = GwIcon(g.Swep);
+            if (icon != null) GUI.DrawTexture(pic, icon, ScaleMode.ScaleToFit, true);
+            else GUI.Label(pic, "no picture", tileNone);
+            GUI.Label(new Rect(r.x + 4f, r.y + r.width - 4f, r.width - 8f, 40f), g.Label, tileName);
+            if (list[i] == weapon % kGuns.Length && heroThrow == 0) GUI.Label(new Rect(r.x + 4f, r.y + 4f, r.width - 8f, 20f), "In hand", tileUse);
+        }
+        GUI.EndScrollView();
+        if (list.Count == 0 && gwState != 1)
+            GUI.Label(new Rect(grid.x, grid.y + 20f, grid.width, 80f), "No weapons yet. Put Workshop addons (.gma) with weapons in your GMod folder or in Delirium Sandbox > mods (any subfolder), then Refresh.", dim);
+
+        // the one touched
+        GUI.Box(detail, GUIContent.none, chip);
+        int sel = -1;
+        for (int k = 0; k < kGuns.Length; k++) if (kGuns[k].Swep != null && kGuns[k].Swep == gwBrowserSel) sel = k;
+        if (sel < 0) { GUI.Label(new Rect(detail.x + 12f, detail.y + 12f, detail.width - 24f, 80f), "Touch a weapon.", dim); return; }
+        var w = kGuns[sel];
+        float x = detail.x + 10f, y = detail.y + 10f, wd = detail.width - 20f;
+        GUI.Label(new Rect(x, y, wd, 30f), w.Label, new GUIStyle(label) { fontStyle = FontStyle.Bold });
+        y += 30f;
+        GUI.Label(new Rect(x, y, wd, 44f), (w.Category ?? "") + "\n" + w.Swep, dim);
+        y += 46f;
+        var big = GwIcon(w.Swep);
+        if (big != null) { GUI.DrawTexture(new Rect(x, y, wd, wd * 0.6f), big, ScaleMode.ScaleToFit, true); y += wd * 0.6f + 6f; }
+        bool inHand = sel == weapon % kGuns.Length && heroThrow == 0;
+        if (GUI.Button(new Rect(x, y, wd, 44f), inHand ? "In hand" : "Take it", inHand ? btnOn : btn))
+        {
+            weapon = sel;
             heroThrow = 0;
             tool = Tool.Shoot;
-            PlayerPrefs.SetString(kPrefGmodGun, kGuns[weapon].Swep);
+            PlayerPrefs.SetString(kPrefGmodGun, w.Swep);
         }
+        y += 50f;
+        string about = "Damage " + w.Damage.ToString("0") + (w.ClipSize > 0 ? " · clip " + w.ClipSize : "") + (w.AutoFire ? " · automatic" : "");
+        if (!string.IsNullOrEmpty(w.ModelWhy)) about += "\nIts model: " + w.ModelWhy;
+        GUI.Label(new Rect(x, y, wd, detail.yMax - y - 6f), about, dim);
     }
 
     // ------------------------------------------------------------------ each frame
     void GmodWeaponsUpdate()
     {
+        if (gwRescan && gwState != 1) GwRescanNow();
         if (gwState == 2 && !gwListed) GwListWeapons();
         if (gw == null || !gwListed) return;
         float dt = Time.deltaTime;
@@ -360,6 +525,7 @@ public partial class Game
             if (gwWeaponEnt >= 0) { gw.Call("__gmod_holster", gwWeaponEnt); gwWeaponEnt = -1; }
             gwWeaponClass = want;
             gwFov = 0f;
+            gwAltOn = false;
             if (want != null)
             {
                 var r = gw.Call("__gmod_give", want, gwPlayer);
@@ -400,6 +566,7 @@ public partial class Game
         }
         GwEntsMove(dt);
         GwParticlesUpdate(dt);
+        GwDrawFlush(); // (what the Lua drew this frame: GmodDraw.cs)
         GwLoopsUpdate();
     }
     int gwKeysNow;
@@ -424,25 +591,31 @@ public partial class Game
         string vm = (gun.ViewModel ?? "").Replace('\\', '/').ToLowerInvariant();
         string muzzle = gun.MuzzleName ?? "";
         string cache = Path.Combine(Application.temporaryCachePath, "gmod", "models");
-        string roots = string.Join("|", gwRootsCopy());
+        string roots = GwModelRoots();
         new Thread(() =>
         {
             try
             {
                 Directory.CreateDirectory(cache);
-                string spec = GwSpec(wm);
-                if (spec != null)
+                // its look: the view model's gun (as you see it in Garry's Mod, its arms left out), else the world model
+                foreach (var (model, gunArg, tag) in new[] { (vm, "!v:" + muzzle, "v2_"), (wm, muzzle, "w_") })
                 {
-                    string glb = Path.Combine(cache, "w_" + Hash(spec) + ".glb");
+                    string spec = GwSpec(model);
+                    if (spec == null) continue;
+                    string glb = Path.Combine(cache, tag + Hash(spec) + ".glb");
                     string meta = glb + ".txt";
-                    if (!File.Exists(glb) || !File.Exists(meta))
+                    if (!File.Exists(meta))
                     {
-                        int r = dmdl_static(Z(spec), Z(glb), Z(roots), OnQuest ? 512 : 1024, Z(muzzle));
-                        File.WriteAllText(meta, r == 0 ? NativeError() : "");
-                        if (r != 0) Debug.LogWarning("[GMod] " + wm + ": " + NativeError());
+                        int r = dmdl_static(Z(spec), Z(glb), Z(roots), OnQuest ? 512 : 1024, Z(gunArg));
+                        if (r == 0) File.WriteAllText(meta, NativeError());
+                        else { Debug.LogWarning("[GMod] " + model + ": " + NativeError()); gun.ModelWhy = NativeError(); continue; } // (tried again next time: you may add what it needs)
                     }
-                    gun.ModelGlb = File.Exists(glb) ? glb : null;
-                    gun.ModelLine = File.Exists(meta) ? File.ReadAllText(meta) : "";
+                    if (File.Exists(glb) && new FileInfo(glb).Length > 0)
+                    {
+                        gun.ModelGlb = glb;
+                        gun.ModelLine = File.ReadAllText(meta);
+                        break;
+                    }
                 }
                 string vspec = GwSpec(vm);
                 if (vspec != null)
@@ -468,10 +641,12 @@ public partial class Game
         if (!key.EndsWith(".mdl")) key += ".mdl";
         lock (gwModelGma)
         {
-            if (!gwModelGma.TryGetValue(key, out string where)) return null;
+            // not in an addon: Garry's Mod's own (its packs, HL2's, a folder of them you copied) under the folders
+            if (!gwModelGma.TryGetValue(key, out string where)) return key;
             return where.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) ? where + "#" + key : where;
         }
     }
+    string GwModelRoots() { var l = gwRootsCopy(); lock (gwContent) foreach (string c in gwContent) if (!l.Contains(c)) l.Add(c); return string.Join("|", l.ToArray()); }
 
     sealed class GwSeq { public string Name, Act; public float Dur; public List<(float at, string sound)> Events = new List<(float, string)>(); }
     static List<GwSeq> GwParseSeqs(string text)
@@ -562,6 +737,7 @@ public partial class Game
     Vector2 GwBtnReload(float w, float h) => new Vector2(85f, 255f); // (under Fire)
     bool GwArmed => gw != null && gwWeaponEnt >= 0;
     int gwAltId = kNone;
+    bool gwAltOn; // the Aim button: the right mouse button held
 
     // (HeroInput) a finger down: on Alt or Reload?
     bool GwTap(Vector2 pos, int id, float w, float h)
@@ -598,7 +774,7 @@ public partial class Game
         L.Def("ent_setvel", a => { GwSetVel((int)a[0].Number, DirFromSrc(a[1].Number, a[2].Number, a[3].Number) * kSrc, false); return Nil; });
         L.Def("ent_addvel", a => { GwSetVel((int)a[0].Number, DirFromSrc(a[1].Number, a[2].Number, a[3].Number) * kSrc, true); return Nil; });
         L.Def("ent_model", a => { GwModel((int)a[0].Number, a[1].CastToString()); return Nil; });
-        L.Def("ent_physics", a => { GwPhysics((int)a[0].Number); return Nil; });
+        L.Def("ent_physics", a => { GwPhysics((int)a[0].Number, a[1].Type == DataType.Number ? (int)a[1].Number : 6, a[2].Type == DataType.Number ? (float)a[2].Number * kSrc : 0f); return Nil; });
         L.Def("ent_hasphys", a => DynValue.NewBoolean(gwEnts.TryGetValue((int)a[0].Number, out var e) && e.Body != null));
         L.Def("ent_movetype", a => { if (gwEnts.TryGetValue((int)a[0].Number, out var e)) e.MoveType = (int)a[1].Number; return Nil; });
         L.Def("ent_getmovetype", a => N(gwEnts.TryGetValue((int)a[0].Number, out var e) ? e.MoveType : 0));
@@ -718,7 +894,13 @@ public partial class Game
         L.Def("scrw", a => N(gwScrW));
         L.Def("scrh", a => N(gwScrH));
         L.Def("timescale", a => N(gwTimeScale));
-        L.Def("hud", a => Nil);
+        L.Def("hud", a => { if (OnMain) GwHud(a); return Nil; });
+        L.Def("beam", a => { if (OnMain) GwBeam(a); return Nil; });
+        L.Def("sprite", a => { if (OnMain) GwSprite(a); return Nil; });
+        L.Def("quad", a => { if (OnMain) GwQuad(a); return Nil; });
+        L.Def("quad4", a => { if (OnMain) GwQuad4(a); return Nil; });
+        L.Def("trail", a => { if (OnMain) GwTrail(a); return Nil; });
+        L.Def("impact", a => { if (OnMain) GwImpact(a); return Nil; });
         L.Def("notify", a => { note = a[0].CastToString(); return Nil; });
     }
 
@@ -864,11 +1046,12 @@ public partial class Game
         }
         catch (Exception ex) { Debug.LogWarning("[GMod] " + ex.Message); }
     }
-    void GwPhysics(int id)
+    void GwPhysics(int id, int solid = 6, float radius = 0f)
     {
         var e = GwMake(id);
         if (e == null || e.Go == null || e.Body != null) return;
         e.Physics = true;
+        if (solid < 0 && radius > 0f) e.Radius = radius; // (PhysicsInitSphere / Box: a ball that size)
         e.Body = e.Go.AddComponent<Rigidbody>();
         e.Body.mass = 2f;
         e.Body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
@@ -878,6 +1061,13 @@ public partial class Game
     void GwCollider(GwEnt e)
     {
         foreach (var c in e.Go.GetComponents<Collider>()) Destroy(c);
+        if (e.Radius > 0f)
+        {
+            var ball = e.Go.AddComponent<SphereCollider>();
+            ball.radius = e.Radius;
+            GwNotOwner(ball);
+            return;
+        }
         var b = new Bounds(e.Go.transform.position, Vector3.one * 0.1f);
         bool any = false;
         if (e.Look != null)
@@ -885,7 +1075,11 @@ public partial class Game
         var box = e.Go.AddComponent<BoxCollider>();
         box.center = e.Go.transform.InverseTransformPoint(b.center);
         box.size = Vector3.Max(b.size, Vector3.one * 0.05f);
-        // not into the one who fired it (the engine's owner rule)
+        GwNotOwner(box);
+    }
+    // not into the one who fired it (the engine's owner rule)
+    void GwNotOwner(Collider box)
+    {
         if (heroOn && hero != null && hero.Body != null)
             foreach (var c in hero.Body.transform.root.GetComponentsInChildren<Collider>()) Physics.IgnoreCollision(box, c);
         if (heroRb != null) foreach (var c in heroRb.GetComponentsInChildren<Collider>()) Physics.IgnoreCollision(box, c);
@@ -904,7 +1098,9 @@ public partial class Game
         var ray = new Ray(src, dir);
         var gun = kGuns[weapon % kGuns.Length];
         int shooter = a[0].Type == DataType.Number ? (int)a[0].Number : 0;
-        if (tracer != 0 && shooter == gwPlayer && fxMuzzleFrame != Time.frameCount) GwMuzzleFlash(); // (its tracer from the muzzle)
+        bool ownImpact = a[15].Type == DataType.Number && a[15].Number != 0, luaTracer = a[16].Type == DataType.Number && a[16].Number != 0;
+        if ((tracer != 0 || luaTracer) && shooter == gwPlayer && fxMuzzleFrame != Time.frameCount) GwMuzzleFlash(); // (its tracer from the muzzle)
+        if (luaTracer) tracer = 0; // (the addon's effect draws it)
         var man = Pick(ray, out Vector3 point);
         float manAt = man != null ? Vector3.Dot(point - src, dir) : float.MaxValue;
         if (man != null && (manAt > dist || manAt < 0f)) man = null;
@@ -912,7 +1108,13 @@ public partial class Game
         if (wall && hit.collider.GetComponentInParent<Mannequin>() != null) wall = false; // (a man's own colliders: Pick's)
         if (man != null && (!wall || manAt <= hit.distance))
         {
-            if (tracer != 0 || dmg >= gun.Damage * 0.5f) Missed(ray, man, gun);
+            if (tracer != 0 || luaTracer || dmg >= gun.Damage * 0.5f)
+            {
+                int flashed = fxMuzzleFrame;
+                if (tracer == 0) fxMuzzleFrame = -1;
+                Missed(ray, man, gun);
+                fxMuzzleFrame = flashed;
+            }
             if (!man.Rising)
             {
                 Attacked(man);
@@ -924,7 +1126,14 @@ public partial class Game
                 DynValue.NewNumber(n.x), DynValue.NewNumber(n.y), DynValue.NewNumber(n.z), DynValue.NewNumber(GwManId(man)),
                 DynValue.NewNumber(manAt / Mathf.Max(dist, 0.01f)), DynValue.NewNumber(70 /* MAT_FLESH */), DynValue.False, DynValue.False, DynValue.NewNumber(2));
         }
-        if (tracer != 0) Missed(ray, null, gun);
+        if (!ownImpact)
+        {
+            int flashed = fxMuzzleFrame;
+            if (tracer == 0) fxMuzzleFrame = -1; // (FxBullet's tracer only with a muzzle flash this frame)
+            Missed(ray, null, gun);
+            fxMuzzleFrame = flashed;
+        }
+        else if (tracer != 0 && fxMuzzleFrame == Time.frameCount) FxTracer(fxMuzzlePos, wall ? hit.point : src + dir * Mathf.Min(dist, 120f));
         if (wall)
         {
             var gh = hit.collider.GetComponentInParent<GwHit>();

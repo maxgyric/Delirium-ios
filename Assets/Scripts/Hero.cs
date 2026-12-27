@@ -385,7 +385,7 @@ public partial class Game
             if (!vrOn)
             {
                 gwAttack = firing;
-                gwAlt = gwAltId != kNone || Input.touchCount == 0 && Input.GetMouseButton(1);
+                gwAlt = gwAltOn || Input.touchCount == 0 && Input.GetMouseButton(1); // (Aim: held as the right button is)
             }
         }
         else if (fists && MeleeReady && !vrOn)
@@ -1277,7 +1277,7 @@ public partial class Game
                 else if (Vector2.Distance(f.Pos, BtnAim(w, h)) < kBtnR + 6f)
                 {
                     // (fists: Punch is here, on the right; a gun: Aim; a GMod weapon: Alt, held)
-                    if (heroMode == 0 && kGuns[weapon % kGuns.Length].Swep != null) gwAltId = f.Id;
+                    if (heroMode == 0 && kGuns[weapon % kGuns.Length].Swep != null) gwAltOn = !gwAltOn;
                     else if (heroMode == 0 && kGuns[weapon % kGuns.Length].Fists) hFireId = f.Id;
                     else if (heroMode == 0) heroAim = !heroAim;
                 }
@@ -1362,6 +1362,7 @@ public partial class Game
         }
         BikeGui(w, h);
         bool fists = kGuns[weapon % kGuns.Length].Fists;
+        if (kGuns[weapon % kGuns.Length].Swep != null && heroThrow == 0) GwHudDraw(); // (a GMod weapon's own HUD, its scope: under the buttons)
         var ring = new Color(1f, 1f, 1f, 0.16f);
         var knob = new Color(1f, 1f, 1f, 0.45f);
         var lit = new Color(0.35f, 0.75f, 1f, 0.6f);
@@ -1370,7 +1371,7 @@ public partial class Game
         Disc(BtnSprint(w, h), kBtnR, heroSprint ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Sprint");
         Disc(BtnJump(w, h), kBtnR, heroNoclip && hJumpId != kNone ? lit : knob * new Color(1f, 1f, 1f, 0.6f), heroNoclip ? "Up" : "Jump");
         bool swepGui = kGuns[weapon % kGuns.Length].Swep != null && heroThrow == 0;
-        if (swepGui) Disc(BtnAim(w, h), kBtnR, gwAlt ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Alt"); // (a GMod weapon's second attack)
+        if (swepGui) Disc(BtnAim(w, h), kBtnR, gwAltOn ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Aim"); // (a GMod weapon: its right button, held while it's on)
         else if (!fists) Disc(BtnAim(w, h), kBtnR, heroAim ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Aim");
         if (fists && heroMode == 0 && heroThrow == 0) Disc(BtnAim(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, hFireId != kNone ? 0.85f : 0.6f), "Punch");
         if (useTarget != null && !riding) Disc(BtnUse(w, h), kBtnR, new Color(1f, 0.85f, 0.3f, 0.7f), "Use");
@@ -1381,7 +1382,7 @@ public partial class Game
         if (heroAim || DiveArmed)
         {
             Disc(BtnFire(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, 0.6f), "Fire");
-            Disc(new Vector2(w * 0.5f, h * 0.5f), 4f, new Color(1f, 1f, 1f, 0.9f)); // where the shot goes
+            if (!(swepGui && gwOwnCrosshair)) Disc(new Vector2(w * 0.5f, h * 0.5f), 4f, new Color(1f, 1f, 1f, 0.9f)); // where the shot goes (a GMod weapon may draw its own)
         }
         GrenGui(w, h);
         if (swepGui) GmodWeaponsGui(w, h); // (its clip, Reload: GmodWeapons.cs)

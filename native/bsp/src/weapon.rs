@@ -39,7 +39,8 @@ pub fn extract(gma: &Path, prefixes: &[&str], out_dir: &Path) -> Result<usize, S
     let g = crate::gma::Gma::open(gma)?;
     let mut n = 0;
     for p in &g.order {
-        if !prefixes.iter().any(|x| p.starts_with(x)) { continue; }
+        if !prefixes.iter().any(|x| !x.starts_with('!') && p.starts_with(x)) { continue; }
+        if prefixes.iter().any(|x| x.starts_with('!') && p.starts_with(&x[1..])) { continue; }
         if p.contains("..") { continue; }
         let Some(b) = g.read(p) else { continue };
         let to = out_dir.join(p);
@@ -220,9 +221,10 @@ fn hand_space(mdl: &[u8], model: &studio::Model) -> Option<(usize, Vec<M34>, Vec
     Some((hand, chain, skin))
 }
 
-fn gun_frame(mdl: &[u8], model: &studio::Model, muzzle_name: &str, chain: Option<&Vec<M34>>) -> GunFrame {
-    // the grip: the right hand (a CS:S / HL2 world model is bone-merged to the player's hand: its space is the hand's)
-    let grip = [0.0f32; 3];
+fn gun_frame(mdl: &[u8], model: &studio::Model, muzzle_name: &str, chain: Option<&Vec<M34>>, grip_at: Option<[f32; 3]>, view: bool) -> GunFrame {
+    // the grip: the right hand (a CS:S / HL2 world model is bone-merged to the player's hand: its space is the hand's;
+    // a view model's: its right hand bone, where the hand holds it)
+    let grip = grip_at.unwrap_or([0.0f32; 3]);
     // its extent (for when there's no muzzle)
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
     for v in &model.vertices { for a in 0..3 { lo[a] = lo[a].min(v.pos[a]); hi[a] = hi[a].max(v.pos[a]); } }
@@ -289,7 +291,23 @@ fn gun_frame(mdl: &[u8], model: &studio::Model, muzzle_name: &str, chain: Option
     if dot(up, x).abs() > 0.9 { up = [1.0, 0.0, 0.0]; }
     let mut up = norm(sub(up, scale(x, dot(up, x))));
     // the hand's own +Y is trusted for a bone-merged gun (its maker held it that way); the fit for the rest
-    let fit_bore = std::env::var("WEPNOFIT").is_err();
+    let mut fit_bore = std::env::var("WEPNOFIT").is_err();
+    // a view model's muzzle attachment points out of the barrel (its first-person muzzle flash goes that way)
+    // (a view model is made along its own axes: the long axis, tilted by the stock and the magazine, is snapped to
+    // the nearest of them, the bore's fit left out)
+    if view {
+        let _ = pick;
+        let mut best = 0usize;
+        for a in 1..3 { if x[a].abs() > x[best].abs() { best = a; } }
+        if x[best].abs() > 0.65 {
+            let mut ax = [0f32; 3];
+            ax[best] = x[best].signum();
+            x = ax;
+            up = if best == 2 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+            up = norm(sub(up, scale(x, dot(up, x))));
+        }
+        fit_bore = false;
+    }
     // the bore: the middle of the gun's front part, slice by slice (its top and bottom, its sides), a line fitted
     // through them with what's far off it (a magazine, a sight, a grip) left out: the barrel tilts that way
     {
@@ -349,6 +367,19 @@ fn gun_frame(mdl: &[u8], model: &studio::Model, muzzle_name: &str, chain: Option
         for v in &model.vertices { if dot(v.pos, x) >= cut { for a in 0..3 { m[a] += v.pos[a]; } k += 1.0; } }
         if k > 0.0 { let m = scale(m, 1.0 / k); let d = sub(m, grip); let along = dot(d, x); let off = sub(d, scale(x, along)); [0, 1, 2].map(|a| grip[a] + x[a] * hi_t.max(along) + off[a] - x[a] * dot(grip, x)) } else { muzzle }
     };
+    // a view model with no right hand bone: its grip, the middle of what hangs below the bore in its back half
+    let grip = if view && grip_at.is_none() {
+        let (mut t0, mut t1, mut u0) = (f32::MAX, f32::MIN, f32::MAX);
+        for v in &model.vertices { let t = dot(v.pos, x); t0 = t0.min(t); t1 = t1.max(t); u0 = u0.min(dot(v.pos, up)); }
+        let ub = dot(muzzle, up);
+        let len = t1 - t0;
+        let (mut m, mut k) = ([0f32; 3], 0f32);
+        for v in &model.vertices {
+            let (t, u) = (dot(v.pos, x), dot(v.pos, up));
+            if t >= t0 + 0.15 * len && t <= t0 + 0.48 * len && u < ub - 0.3 * (ub - u0) { for a in 0..3 { m[a] += v.pos[a]; } k += 1.0; }
+        }
+        if k > 0.0 { scale(m, 1.0 / k) } else { grip }
+    } else { grip };
     let z = cross(x, up);
     if std::env::var("WEPDBG").is_ok() { eprintln!("grip {grip:?} muzzle {muzzle:?} x {x:?} up {up:?} att {att:?} lo {lo:?} hi {hi:?}"); }
     GunFrame { grip, x, y: up, z, muzzle }
@@ -365,7 +396,52 @@ pub fn convert_static(spec: &str, glb_path: &str, roots: &[PathBuf], max_side: u
     let mdl = content.find(&mdl_path).ok_or(format!("{mdl_path}: not found"))?;
     let s = crate::SCALE;
     let mut model = model;
-    let hs = if gun.is_some() { hand_space(&mdl, &model) } else { None };
+    // a view model ("!v:" before the muzzle's name): the gun as the player sees it, without the arms and hands
+    let view = gun.map_or(false, |g| g.starts_with("!v:"));
+    let gun = gun.map(|g| g.trim_start_matches("!v:"));
+    let mut grip_at = None;
+    if view {
+        let arm = |name: &str| {
+            let l = name.to_ascii_lowercase();
+            ["hand", "finger", "arm", "clavicle", "wrist", "thumb", "elbow", "ulna", "bicep", "shoulder", "palm", "pinky", "forearm", "glove", "sleeve"].iter().any(|k| l.contains(k))
+        };
+        let arm_bone: Vec<bool> = model.bones.iter().map(|b| arm(b)).collect();
+        let skin0 = model.skins.first().cloned().unwrap_or_default();
+        let mut keep_v = vec![false; model.vertices.len()];
+        let mut meshes = vec![];
+        for mesh in &model.meshes {
+            let mi = skin0.get(mesh.material).copied().unwrap_or(mesh.material);
+            let mname = model.materials.get(mi).cloned().unwrap_or_default().to_ascii_lowercase();
+            let mlast = mname.rsplit('/').next().unwrap_or("").to_string();
+            if ["hand", "arm", "glove", "sleeve", "finger", "skin"].iter().any(|k| mlast.contains(k)) && !mlast.contains("barrel") { continue; }
+            let mut m2 = mesh.clone();
+            m2.tris.retain(|t| t.iter().all(|&i| {
+                let v = &model.vertices[i as usize];
+                // its heaviest bone
+                let k = (v.nbones as usize).clamp(1, 3);
+                let mut best = (0usize, -1f32);
+                for j in 0..k { let w = if k == 1 { 1.0 } else { v.weights[j] }; if w > best.1 { best = (v.bones[j] as usize, w); } }
+                !arm_bone.get(best.0).copied().unwrap_or(false)
+            }));
+            for t in &m2.tris { for &i in t { keep_v[i as usize] = true; } }
+            meshes.push(m2);
+        }
+        // only what's left (the frame reads every vertex)
+        let mut remap = vec![u32::MAX; model.vertices.len()];
+        let mut verts = vec![];
+        for (i, v) in model.vertices.iter().enumerate() { if keep_v[i] { remap[i] = verts.len() as u32; verts.push(v.clone()); } }
+        if !verts.is_empty() {
+            for m in meshes.iter_mut() { for t in m.tris.iter_mut() { for i in t.iter_mut() { *i = remap[*i as usize]; } } }
+            model.vertices = verts;
+            model.meshes = meshes;
+        }
+        // the grip: its right hand bone's place in the bind pose
+        if let Some(b) = model.bones.iter().position(|b| { let l = b.to_ascii_lowercase(); l.contains("r_hand") || l.contains("r hand") || l.contains("right_hand") || l.contains("righthand") || l.contains("hand_r") }) {
+            let w = bone_world(&mdl, b);
+            grip_at = Some([w[0][3], w[1][3], w[2][3]]);
+        }
+    }
+    let hs = if gun.is_some() && !view { hand_space(&mdl, &model) } else { None };
     if let Some((_, _, skin)) = &hs {
         for v in model.vertices.iter_mut() {
             let k = (v.nbones as usize).clamp(1, 3);
@@ -382,7 +458,7 @@ pub fn convert_static(spec: &str, glb_path: &str, roots: &[PathBuf], max_side: u
             if tw > 1e-6 { v.pos = scale(p, 1.0 / tw); v.nrm = norm(q); }
         }
     }
-    let frame = gun.map(|m| gun_frame(&mdl, &model, m, hs.as_ref().map(|h| &h.1)));
+    let frame = gun.map(|m| gun_frame(&mdl, &model, m, hs.as_ref().map(|h| &h.1), grip_at, view));
     // Source's model space to glTF's
     let to_gl = |p: [f32; 3], is_dir: bool| -> [f32; 3] {
         match &frame {
@@ -563,4 +639,10 @@ pub fn decode_sound(bytes: Vec<u8>, ext: &str) -> Result<(u32, u32, Vec<i16>), S
     }
     if ch == 0 || rate == 0 || out.is_empty() { return Err("sound: nothing decoded".into()); }
     Ok((ch, rate, out))
+}
+
+/// A texture file (.vtf) as RGBA (its largest mip at most `max_side`): width, height, pixels.
+pub fn vtf_file(path: &str, max_side: usize) -> Result<(usize, usize, Vec<u8>), String> {
+    let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    crate::vtf::decode(&b, max_side)
 }

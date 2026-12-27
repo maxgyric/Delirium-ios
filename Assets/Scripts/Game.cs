@@ -309,7 +309,7 @@ public partial class Game : MonoBehaviour
         public int ClipSize;
         public bool AutoFire, Prepared;
         public volatile bool Ready;
-        public string ModelGlb, ModelLine;
+        public string ModelGlb, ModelLine, ModelWhy;
         public List<GwSeq> Seqs;
         public GameObject ModelGo;
     }
@@ -432,6 +432,7 @@ public partial class Game : MonoBehaviour
         AddMan();
         try { FxMake(); } catch (Exception e) { Debug.LogWarning("[Fx] " + e.Message); } // (now, not at the first shot: its meshes take a moment)
         FilesInit(); // your own models and map from the last time (Models.cs)
+        GmodWeaponsStart(); // your addons' weapons read in the background, from the same folders (Gmod/GmodWeapons.cs)
     }
 
     // The sandbox's own level: boxes only (Delirium reads box colliders as they are).
@@ -471,7 +472,6 @@ public partial class Game : MonoBehaviour
             weaponLabels[i] = kGuns[i].Label;
         }
         LoadGuns();
-        GmodWeaponsStart(); // your addons' weapons read in the background (Gmod/GmodWeapons.cs)
         DeliriumRagdolls.SandboxFloor = 0f; // the ground's top: a floor under the level's triangles
         DeliriumRagdolls.SandboxBind = (Transform owner, Transform bone, out Matrix4x4 bind) =>
         {
@@ -1253,7 +1253,7 @@ public partial class Game : MonoBehaviour
             if (Button(heroNoclip ? "Noclip: on" : "Noclip", 120f)) ToggleNoclip();
             if (Button(bikeState == 1 || bikeBuilding ? "Bike..." : bikeGo == null ? "Bike" : "Next bike", 110f)) BikeButton();
             if (Button("Settings", 100f)) OpenSettings();
-            if (Button(browserOpen ? "Models <" : "Models", 100f)) OpenBrowser();
+            if (Button(browserOpen ? "Mods <" : "Mods", 100f)) OpenBrowser();
             FpsGui(w);
             if (browserOpen) { BrowserGui(w, h); return; } // (the sticks hidden under it)
             HeroGui(w, h);
@@ -1274,7 +1274,7 @@ public partial class Game : MonoBehaviour
         if (tool == Tool.Shoot && Button("Gun: " + weaponLabels[weapon % weaponLabels.Length], 170f)) weapon = (weapon + 1) % weapons.Length;
         if (Button(menuOpen ? "Menu <" : "Menu >", 90f)) menuOpen = !menuOpen;
         if (Button("Settings", 100f)) OpenSettings();
-        if (Button(browserOpen ? "Models <" : "Models", 100f)) OpenBrowser();
+        if (Button(browserOpen ? "Mods <" : "Mods", 100f)) OpenBrowser();
         FpsGui(w);
         if (Button("Paths", 80f))
         {

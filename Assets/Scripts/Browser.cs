@@ -18,7 +18,7 @@ public partial class Game
     const float kTileW = 124f, kTileH = 152f;
 
     bool browserOpen;
-    int browserTab; // 0 characters, 1 maps
+    int browserTab; // 0 characters, 1 maps, 2 Garry's Mod weapons (Gmod/GmodWeapons.cs)
     string browserSel = "", browserSearch = "", browserAsk = "";
     Vector2 browserScroll;
     readonly Dictionary<string, Texture2D> icons = new Dictionary<string, Texture2D>();
@@ -367,12 +367,13 @@ public partial class Game
         // the top: the two kinds, a search, files and close
         if (GUI.Button(new Rect(x, y, 150f, 36f), "Player models", browserTab == 0 ? btnOn : btn) && browserTab != 0) { browserTab = 0; browserScroll = Vector2.zero; }
         if (GUI.Button(new Rect(x + 156f, y, 110f, 36f), "Maps", browserTab == 1 ? btnOn : btn) && browserTab != 1) { browserTab = 1; browserScroll = Vector2.zero; }
+        if (GUI.Button(new Rect(x + 272f, y, 120f, 36f), "Weapons", browserTab == 2 ? btnOn : btn) && browserTab != 2) { browserTab = 2; browserScroll = Vector2.zero; GmodWeaponsStart(); }
         float right = area.xMax - 12f;
         if (GUI.Button(new Rect(right - 44f, y, 44f, 36f), "X", btn)) { OpenBrowser(); return; }
         if (GUI.Button(new Rect(right - 140f, y, 90f, 36f), "Refresh", btn)) { RefreshFiles(); icons.Clear(); iconTried.Clear(); fileKinds.Clear(); }
         if (CanPick && GUI.Button(new Rect(right - 266f, y, 120f, 36f), "Add files...", btn)) SelectModels();
         if (CanPick && GUI.Button(new Rect(right - 412f, y, 140f, 36f), gmodDir == "" ? "GMod folder..." : "GMod folder: set", btn)) DP_PickGmodFolder(gameObject.name, nameof(OnPickedGmodFolder));
-        float sx = x + 280f, sw = Mathf.Max(80f, right - (CanPick ? 412f : 140f) - 6f - sx);
+        float sx = x + 398f, sw = Mathf.Max(80f, right - (CanPick ? 412f : 140f) - 6f - sx);
         GUI.Label(new Rect(sx, y + 8f, 60f, 24f), "Search", dim);
         browserSearch = GUI.TextField(new Rect(sx + 58f, y + 4f, Mathf.Max(60f, sw - 64f), 30f), browserSearch, txt);
         y += 46f;
@@ -381,6 +382,7 @@ public partial class Game
         float detailW = Mathf.Min(260f, area.width * 0.3f);
         var grid = new Rect(x, y, area.width - detailW - 36f, area.yMax - y - 10f);
         var detail = new Rect(grid.xMax + 12f, y, detailW, grid.height);
+        if (browserTab == 2) { GwWeaponsBrowser(grid, detail); return; } // (Gmod/GmodWeapons.cs)
         var list = Shown();
         int reading = AddonsReading();
         if (reading > 0)

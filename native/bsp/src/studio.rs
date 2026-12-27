@@ -28,6 +28,7 @@ pub struct Vertex {
     pub nbones: u8,
 }
 
+#[derive(Clone)]
 /// One mesh: its material's index into `Model::materials` (the skin's), its triangles as vertex indices
 pub struct Mesh {
     pub material: usize,

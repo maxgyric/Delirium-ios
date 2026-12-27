@@ -717,3 +717,32 @@ pub unsafe extern "C" fn dsnd_pcm(out: *mut i16, cap: i32) -> i32 {
     pcm.shrink_to_fit();
     n as i32
 }
+
+static RGBA: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+/// A .vtf file decoded (kept till dvtf_rgba takes it): its bytes (width * height * 4), `info` [width, height]; or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dvtf_decode(path: *const c_char, max_side: i32, info: *mut i32) -> i32 {
+    let Some(p) = c_text(path) else { return -1 };
+    match std::panic::catch_unwind(|| weapon::vtf_file(&p, max_side.clamp(4, 4096) as usize)) {
+        Ok(Ok((w, h, px))) => {
+            if !info.is_null() { unsafe { *info = w as i32; *info.add(1) = h as i32; } }
+            let n = px.len() as i32;
+            *RGBA.lock().unwrap() = px;
+            n
+        }
+        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1 }
+        Err(_) => -1,
+    }
+}
+
+/// The last decoded texture's pixels into `out` (`cap` bytes): how many.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dvtf_rgba(out: *mut u8, cap: i32) -> i32 {
+    let mut px = RGBA.lock().unwrap();
+    let n = px.len().min(cap.max(0) as usize);
+    if !out.is_null() { unsafe { std::ptr::copy_nonoverlapping(px.as_ptr(), out, n); } }
+    px.clear();
+    px.shrink_to_fit();
+    n as i32
+}
