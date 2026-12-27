@@ -93,6 +93,7 @@ public sealed class GmodLua
     {
         try { Lua.DoString(code, null, name); }
         catch (InterpreterException e) { Errors++; Log("[" + name + "] " + (e.DecoratedMessage ?? e.Message)); }
+        catch (Exception e) { Errors++; Log("[" + name + "] " + e.GetType().Name + ": " + e.Message); } // (one file's failure isn't the rest's)
     }
 
     /// A function of the library's (a global) called; null when it isn't there or failed (the log says why).

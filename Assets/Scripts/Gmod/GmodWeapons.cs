@@ -84,6 +84,9 @@ public partial class Game
     readonly List<string> gwRoots = new List<string>();                 // the unpacked addons' folders
     readonly List<string> gwContent = new List<string>();               // where models' files are looked for besides an addon (packs, loose folders)
     readonly Dictionary<string, string> gwAddonOf = new Dictionary<string, string>(); // an unpacked folder -> its .gma
+    readonly List<string> gwFound = new List<string>();                 // what was found: each addon and what came of it (Mods > Weapons)
+    readonly List<string> gwErrs = new List<string>();                  // the Lua's first errors, to show
+    int gwRootsLooked;
     readonly List<string> gwBad = new List<string>();                   // addons that couldn't be read, and why
     string gwSignature = "";
     volatile bool gwRescan;
@@ -228,6 +231,10 @@ public partial class Game
             var dirs = new List<string>();
             GwWalk(roots, found, dirs, cache);
             gwSignature = GwSignature(found, dirs);
+            int looked = 0;
+            foreach (string r in roots) { try { if (!string.IsNullOrEmpty(r) && Directory.Exists(r)) looked++; } catch (Exception) { } }
+            gwRootsLooked = looked;
+            lock (gwFound) { gwFound.Clear(); foreach (string d in dirs) gwFound.Add(Path.GetFileName(d.TrimEnd('/', '\\')) + ": a folder with weapons"); }
             Directory.CreateDirectory(cache);
             int done = 0;
             foreach (string g in found)
@@ -245,11 +252,11 @@ public partial class Game
                     try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch (Exception) { }
                     // its Lua, sounds and pictures (not its models' textures: they're read from the .gma with the model)
                     int n = dgma_extract(Z(g), Z("lua/|sound/|materials/|!materials/models/"), Z(dir));
-                    if (n < 0) { Debug.LogWarning("[GMod] " + g + ": " + NativeError()); gwBad.Add(Path.GetFileName(g) + ": " + NativeError()); continue; }
+                    if (n < 0) { Debug.LogWarning("[GMod] " + g + ": " + NativeError()); gwBad.Add(Path.GetFileName(g) + ": " + NativeError()); lock (gwFound) gwFound.Add(Path.GetFileName(g) + ": couldn't be read (" + NativeError() + ")"); continue; }
                     try { File.WriteAllText(ver, "2"); } catch (Exception) { }
                 }
                 string[] files;
-                try { files = File.ReadAllLines(list); } catch (Exception) { continue; }
+                try { files = File.ReadAllLines(list); } catch (Exception e) { lock (gwFound) gwFound.Add(Path.GetFileName(g) + ": " + e.Message); continue; }
                 bool lua = false;
                 foreach (string f in files)
                 {
@@ -257,6 +264,7 @@ public partial class Game
                     if (f.EndsWith(".mdl") && f.StartsWith("models/")) lock (gwModelGma) if (!gwModelGma.ContainsKey(f)) gwModelGma[f] = g;
                 }
                 if (lua) { dirs.Add(dir); lock (gwAddonOf) gwAddonOf[dir] = g; }
+                lock (gwFound) gwFound.Add(Path.GetFileName(g) + (lua ? ": has weapons" : ": no weapons in it (" + files.Length + " files)"));
             }
             // the model's in an addon folder as it came: under it
             foreach (string d in dirs)
@@ -282,6 +290,7 @@ public partial class Game
             lua2.LoadAll();
             gw = lua2;
             gwNote = lua2.Weapons.Count + " weapons from " + dirs.Count + " addons";
+            if (lua2.Weapons.Count == 0) gwState = 2; // (the list below says why: the Lua's errors)
             gwState = 2;
         }
         catch (Exception e)
@@ -296,12 +305,14 @@ public partial class Game
     readonly Dictionary<string, int> gwSaid = new Dictionary<string, int>();
     void GwLog(string s)
     {
+        int n;
         lock (gwSaid)
         {
-            gwSaid.TryGetValue(s, out int n);
+            gwSaid.TryGetValue(s, out n);
             if (n >= 3 || gwSaid.Count > 2000) return;
             gwSaid[s] = n + 1;
         }
+        lock (gwErrs) if (gwErrs.Count < 6 && n == 0 && (s.Contains("error") || s.Contains("attempt") || s.Contains("Exception") || s.StartsWith("["))) gwErrs.Add(s.Length > 160 ? s.Substring(0, 160) : s);
         Debug.Log("[GMod] " + s);
     }
 
@@ -414,6 +425,9 @@ public partial class Game
         lock (gwModelGma) gwModelGma.Clear();
         lock (gwAddonOf) gwAddonOf.Clear();
         gwBad.Clear();
+        lock (gwFound) gwFound.Clear();
+        lock (gwErrs) gwErrs.Clear();
+        lock (gwSaid) gwSaid.Clear();
         gwIcons.Clear();
         gwTex.Clear();
         GmodWeaponsStart();
@@ -476,7 +490,18 @@ public partial class Game
         }
         GUI.EndScrollView();
         if (list.Count == 0 && gwState != 1)
-            GUI.Label(new Rect(grid.x, grid.y + 20f, grid.width, 80f), "No weapons yet. Put Workshop addons (.gma) with weapons in your GMod folder or in Delirium Sandbox > mods (any subfolder), then Refresh.", dim);
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("No weapons yet. Looked in " + gwRootsLooked + " folders (your GMod folder, Delirium Sandbox > mods, every subfolder).");
+            lock (gwFound)
+            {
+                if (gwFound.Count == 0) sb.Append("\nNo .gma addons found there.");
+                else { sb.Append("\nFound:"); for (int i = 0; i < gwFound.Count && i < 8; i++) sb.Append("\n  " + gwFound[i]); if (gwFound.Count > 8) sb.Append("\n  and " + (gwFound.Count - 8) + " more"); }
+            }
+            lock (gwErrs) if (gwErrs.Count > 0) { sb.Append("\nTheir Lua said:"); foreach (string m in gwErrs) sb.Append("\n  " + m); }
+            GUI.Label(new Rect(grid.x, grid.y + 4f, grid.width - 8f, grid.height - 60f), sb.ToString(), new GUIStyle(dim) { wordWrap = true });
+        }
+        if (gwState != 1 && GUI.Button(new Rect(grid.xMax - 150f, grid.yMax - 44f, 140f, 40f), "Look again", btn)) gwRescan = true;
 
         // the one touched
         GUI.Box(detail, GUIContent.none, chip);
