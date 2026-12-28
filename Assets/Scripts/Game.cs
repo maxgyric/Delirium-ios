@@ -616,19 +616,25 @@ public partial class Game : MonoBehaviour
         HeroBodyBox(); // (the iPhone: his body pushes ragdolls)
         BotBodyBoxes(); // (the hostiles on their clips: ragdolls meet them)
         if (!running || nm == null) return;
+        PartStart();
         KcUpdate(); // (the bullet's camera: its clock, its hit: FxKillCam.cs)
         SettingsUpdate();
         FxUpdate();
+        PartEnd(Cost.Blood);
         AddonsUpdate();
         BrowserUpdate();
         float dt = Time.deltaTime;
         foreach (var m in men) Mind(m, dt);
+        PartEnd(Cost.Men);
         EntsUpdate(dt); // (a GMod map's doors, lifts, trains, timers: before the hero, who rides them)
         if (heroOn) { HeroUpdate(dt); BikeUpdate(dt); GrenadeUpdate(dt); }
         else Pointer();
+        PartEnd(Cost.Hero);
         GmodWeaponsUpdate(); // (Garry's Mod's weapons: their Lua, after the buttons: Gmod/GmodWeapons.cs)
+        PartEnd(Cost.GMod);
         MoloUpdate(); // (the molotovs' fires: who's in them catches fire: Molotov.cs)
         BotsUpdate(dt); // (the hostile men: Bots.cs)
+        PartEnd(Cost.Hostiles);
         WaterUpdate(dt); // (floating, splashes: Water.cs)
         SwingsUpdate(dt); // (GTA IV's swingsets: Objects.cs)
         GtaSoundsUpdate();
@@ -646,6 +652,7 @@ public partial class Game : MonoBehaviour
             t.localScale = Vector3.one * (radius * 2f * Mathf.Clamp01(age / 0.3f) * 0.6f);
             flashes[i] = (t, age, radius);
         }
+        PartEnd(Cost.Effects);
     }
 
     // One man's upkeep: on Delirium whenever he isn't standing up; up again once he has lain still.
@@ -923,6 +930,7 @@ public partial class Game : MonoBehaviour
     void LateUpdate()
     {
         if (!running || nm == null) return;
+        PartStart();
         PhysViewGather();
         if (kcOn != 0 && kcPlaced) KcSwap(true); // (what turns to the eye turns to the bullet's camera)
         FeelUpdate();   // (a held hit, the camera's kick: FxFeel.cs)
@@ -931,6 +939,7 @@ public partial class Game : MonoBehaviour
         BikeFx(Time.deltaTime);
         BlastUpdate();
         BitsUpdate(Time.deltaTime);
+        PartEnd(Cost.Effects);
         foreach (var m in men)
         {
             if (!m.Rising) continue;
@@ -956,10 +965,12 @@ public partial class Game : MonoBehaviour
             }
         }
         BotsPose(); // (the hostile men on their clips)
+        PartEnd(Cost.Men);
         BurnUpdate(); // (the burning men's flames: FxBurn.cs)
         GunFxUpdate(Time.deltaTime);
         PuffsUpdate(Time.deltaTime);
         KcSwap(false);
+        PartEnd(Cost.Effects);
         if (heroOn)
         {
             BikePose();
@@ -971,6 +982,7 @@ public partial class Game : MonoBehaviour
             else HeroCamera();
             GrenArc();
             KcPlace();
+            PartEnd(Cost.Hero);
             return;
         }
         if (vrOn) return; // (no hero in VR: you walk about yourself, VR.cs)
@@ -1230,6 +1242,12 @@ public partial class Game : MonoBehaviour
     }
 
     void OnGUI()
+    {
+        long from = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { Gui(); }
+        finally { partTicks[(int)Cost.Buttons] += System.Diagnostics.Stopwatch.GetTimestamp() - from; } // (ExitGUI is thrown through here)
+    }
+    void Gui()
     {
         Styles();
         DrawView(); // Settings: the 3D view at a lower resolution, under everything else

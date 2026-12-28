@@ -371,6 +371,8 @@ public partial class Game
         g.transform.localScale = Vector3.one * size;
         g.transform.SetPositionAndRotation(at + normal * 0.006f, Quaternion.LookRotation(normal) * Quaternion.Euler(0f, 0f, UnityEngine.Random.Range(0f, 360f)));
         if (parent != null) g.transform.SetParent(parent, true);
+        var mk = fxMarkInfo[g];
+        mk.T = g.transform; mk.On = parent; mk.At = mk.T.position;
         if (mat == fx.Pool || mat == fx.Splat) BloodMarkMade(g, fxMarkInfo[g]); // (FxPools.cs)
         return g;
     }

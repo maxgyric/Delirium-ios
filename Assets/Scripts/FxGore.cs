@@ -575,6 +575,16 @@ public partial class Game
                 g.Mpb.SetVectorArray("_HoleA", g.HoleA);
                 g.Mpb.SetVectorArray("_HoleB", g.HoleB);
                 g.Mpb.SetFloat("_HoleN", g.Holes);
+                Vector3 lo = Vector3.one * 1e6f, hi = -lo;
+                for (int i = 0; i < g.Holes; i++)
+                {
+                    float r = Mathf.Max(g.HoleA[i].w, g.HoleB[i].w), far = r * 1.3f + Mathf.Max(r * 1.69f + 0.004f, 0.03f); // (as Delirium/Gore has it)
+                    Vector3 a = g.HoleA[i], b = g.HoleB[i];
+                    lo = Vector3.Min(lo, Vector3.Min(a, b) - Vector3.one * far);
+                    hi = Vector3.Max(hi, Vector3.Max(a, b) + Vector3.one * far);
+                }
+                g.Mpb.SetVector("_HoleLo", lo);
+                g.Mpb.SetVector("_HoleHi", hi);
                 g.Mpb.SetFloat("_BloodDry", g.Dry);
                 g.Mpb.SetFloat("_Pale", Mathf.Clamp01(g.Lost) * 0.75f);
                 foreach (var r in g.Rends)

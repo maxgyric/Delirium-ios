@@ -1475,3 +1475,17 @@ finger animations, Fire without holding Alt (no zoom), a white dot always, and e
 - "Modulate" materials ($mod2x: the sniper's scope) multiply what's behind them; SCREENFADE was missing.
 - Checked in tools/gmod-test (all weapons of his addons, the camera frame by frame), not on a phone. The real Nyan Gun
   wasn't at hand: tested with an own rainbow tracer (tools/gmod-test/kctest).
+
+## The lag once somebody's shot; what a frame costs, on the phone; a resolution that holds the frame rate (28 Dec 2026)
+- The user's two recordings (iPhone 15 Pro, cap 60 and 120): 60 FPS held exactly till the first bullet landed, 36 half a second
+  later, 40-47 after with a wounded man on the screen, 30 close to him, 50-54 with nobody wounded near. No GMod weapon in it.
+- Delirium/Gore (a man's material once he's hit) did all its work at every pixel of him: up to 40 holes with noise in each,
+  the blood's five noises whether there was blood or not, the back faces' whole look before most were thrown away; and
+  `addshadow` did the same again for each shadow cascade and for the depth texture. Now the shadow and depth passes draw
+  only his shape; the holes are looked at only inside a box round them, each only near it; blood only where there is some; a
+  back face is decided on first. The same picture: old and new compared on 6000 random points, 0 differ.
+- FxDropLanded and PoolsUpdate asked Unity for the place of each of 160 marks for each drop: the place is kept (MarkInfo.At).
+- Perf.cs: Show FPS also shows CPU and GPU ms (FrameTimingManager, enableFrameTimingStats on), the resolution, and the three
+  slowest parts. "Hold the frame rate" (Settings, on): the 3D view steps down by 10% (to 70% of the picked resolution) when
+  the graphics chip is over the budget, back up when there's room; the cap itself is never touched.
+- Not measured on a phone yet: which part of the 60 -> 36 was the shader is a reading of the code and of when it happens.

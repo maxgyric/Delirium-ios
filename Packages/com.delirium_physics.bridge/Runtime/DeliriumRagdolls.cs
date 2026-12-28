@@ -397,7 +397,16 @@ namespace Delirium.Ragdoll
             }
         }
 
+        /// (Sandbox) What the ragdolls have taken of the processor since the game last looked (Stopwatch ticks).
+        public static long SpentTicks;
+
         void Update()
+        {
+            long from = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { Step(); }
+            finally { SpentTicks += System.Diagnostics.Stopwatch.GetTimestamp() - from; }
+        }
+        void Step()
         {
             Prune();
             if (Pressed(releaseKey))
@@ -518,9 +527,11 @@ namespace Delirium.Ragdoll
 
         void LateUpdate()
         {
+            long from = System.Diagnostics.Stopwatch.GetTimestamp();
             // After the game's animation, so the ragdoll's pose is the one drawn.
             foreach (var d in dolls) { if (d.Gone) continue; d.Feed(); d.Pose(); } // (one whose character was just destroyed: Prune frees it next frame)
             blends.RemoveAll(b => !b.Apply());
+            SpentTicks += System.Diagnostics.Stopwatch.GetTimestamp() - from;
         }
 
         void OnDestroy()

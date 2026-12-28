@@ -25,7 +25,13 @@ public partial class Game
     sealed class GwBeforeView : MonoBehaviour
     {
         public Game G;
-        void OnPreCull() { if (G != null) G.GwDrawFrame(); }
+        void OnPreCull()
+        {
+            if (G == null) return;
+            long from = System.Diagnostics.Stopwatch.GetTimestamp();
+            G.GwDrawFrame();
+            G.partTicks[(int)Cost.GMod] += System.Diagnostics.Stopwatch.GetTimestamp() - from;
+        }
     }
     GwBeforeView gwBefore;
 

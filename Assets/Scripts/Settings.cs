@@ -28,6 +28,7 @@ public partial class Game
         renderScale = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefScale, 1f), 0.4f, 1f);
         shadowDistance = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefShadows, 60f), 0f, 150f);
         showFps = PlayerPrefs.GetInt(kPrefFps, 0) == 1;
+        holdFps = PlayerPrefs.GetInt(kPrefHoldFps, 1) == 1;
         fpsCap = PlayerPrefs.GetInt(kPrefCap, 60);
         uiZoom = uiZoomPending = Mathf.Clamp(PlayerPrefs.GetFloat(kPrefUi, 1f), 0.6f, 1.5f);
         SpringBones.Enabled = PlayerPrefs.GetInt(kPrefSprings, 1) == 1;
@@ -42,6 +43,7 @@ public partial class Game
         PlayerPrefs.SetFloat(kPrefScale, renderScale);
         PlayerPrefs.SetFloat(kPrefShadows, shadowDistance);
         PlayerPrefs.SetInt(kPrefFps, showFps ? 1 : 0);
+        PlayerPrefs.SetInt(kPrefHoldFps, holdFps ? 1 : 0);
         PlayerPrefs.SetInt(kPrefCap, fpsCap);
         PlayerPrefs.SetFloat(kPrefUi, uiZoomPending);
         PlayerPrefs.SetInt(kPrefSprings, SpringBones.Enabled ? 1 : 0);
@@ -69,14 +71,14 @@ public partial class Game
         if (cornerShade && post) cam.depthTextureMode |= DepthTextureMode.Depth;
         else cam.depthTextureMode &= ~DepthTextureMode.Depth;
         if (!post) FreeFinished();
-        if (renderScale > 0.99f && !post && !GwDraws) // (a GMod weapon's drawing is put into the view's picture: GmodRender.cs)
+        if (ViewScale > 0.99f && !post && !GwDraws) // (a GMod weapon's drawing is put into the view's picture: GmodRender.cs)
         {
             cam.targetTexture = null;
             if (present != null) present.enabled = false;
             if (view != null) { view.Release(); Destroy(view); view = null; }
             return;
         }
-        int w = Mathf.Max(64, Mathf.RoundToInt(Screen.width * renderScale)), h = Mathf.Max(64, Mathf.RoundToInt(Screen.height * renderScale));
+        int w = Mathf.Max(64, Mathf.RoundToInt(Screen.width * ViewScale)), h = Mathf.Max(64, Mathf.RoundToInt(Screen.height * ViewScale));
         int aa = post ? smoothEdges : Mathf.Max(1, QualitySettings.antiAliasing); // plain: the same smoothing the screen had
         var format = post ? ViewFormat() : RenderTextureFormat.Default;
         if (view == null || view.width != w || view.height != h || view.antiAliasing != aa || viewPost != post)
@@ -116,15 +118,20 @@ public partial class Game
         if (!vrOn && Application.targetFrameRate != fpsCap) Application.targetFrameRate = fpsCap;
         float dt = Time.unscaledDeltaTime;
         if (dt > 0f) fpsSmooth = fpsSmooth <= 0f ? 1f / dt : Mathf.Lerp(fpsSmooth, 1f / dt, 0.05f);
+        PerfUpdate(); // (Perf.cs)
         if (uiZoomPending != uiZoom && Input.touchCount == 0 && !Input.GetMouseButton(0)) uiZoom = uiZoomPending;
         // a screen turned or resized: the view's texture follows
-        if (view != null && (Mathf.Abs(view.width - Screen.width * renderScale) > 2f || Mathf.Abs(view.height - Screen.height * renderScale) > 2f)) View();
+        if (view != null && (Mathf.Abs(view.width - Screen.width * ViewScale) > 2f || Mathf.Abs(view.height - Screen.height * ViewScale) > 2f)) View();
     }
 
+    GUIStyle perfStyle;
     void FpsGui(float w)
     {
         if (!showFps) return;
         GUI.Label(new Rect(w - 96f, 60f, 88f, 24f), Mathf.RoundToInt(fpsSmooth) + " FPS", new GUIStyle(chip) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold });
+        if (perfStyle == null) perfStyle = new GUIStyle(chip) { alignment = TextAnchor.MiddleCenter, fontSize = 11 };
+        GUI.Label(new Rect(w - 268f, 88f, 260f, 20f), perfLine, perfStyle);
+        GUI.Label(new Rect(w - 268f, 110f, 260f, 20f), perfLine2, perfStyle);
     }
 
     void SettingsTab()
@@ -151,8 +158,15 @@ public partial class Game
         int pick = Grid(new[] { "30", "60", "120" }, 3, System.Array.IndexOf(caps, fpsCap));
         if (pick >= 0) { fpsCap = caps[pick]; SettingsApply(); SettingsSave(); }
         Info("The most frames a second it draws. 120 only on a 120 Hz screen (an iPhone Pro). The game keeps to it whatever the phone's heat; only iOS itself can go below it (Low Power Mode, or a very hot phone).");
+        if (!vrOn && !OnQuest)
+        {
+            bool hold = Tick(holdFps, "Hold the frame rate");
+            if (hold != holdFps) { holdFps = hold; SettingsSave(); }
+            Info("When the phone can't draw that many frames, the 3D view is drawn a little smaller (never under 70% of the resolution above) till it can. The buttons stay sharp.");
+        }
         bool f = Tick(showFps, "Show FPS");
         if (f != showFps) { showFps = f; SettingsSave(); }
+        Info("And what a frame takes, in thousandths of a second: the processor, the graphics chip, and the game's three slowest parts.");
 
         Head("Characters");
         bool sp = Tick(SpringBones.Enabled, "Physics bones");

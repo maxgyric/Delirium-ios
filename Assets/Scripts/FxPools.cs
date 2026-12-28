@@ -21,6 +21,8 @@ public partial class Game
         public int Id;                  // (a pool) its number: made one after another
         public GameObject G;
         public bool Near;               // (working: it or one beside it changed)
+        public Transform T, On;         // its own, and what it's on (null: the world)
+        public Vector3 At;              // where it is (one on something that moves: as of this frame)
     }
     readonly Dictionary<GameObject, MarkInfo> fxMarkInfo = new Dictionary<GameObject, MarkInfo>();
     const float kPoolMax = 1.7f;
@@ -155,10 +157,11 @@ public partial class Game
     // near enough, on the same floor, to change each other's edges
     static bool PoolsMeet(MarkInfo a, MarkInfo b)
     {
-        if (a.G == null || b.G == null || Vector3.Dot(a.Normal, b.Normal) < 0.98f) return false;
-        Vector3 to = b.G.transform.position - a.G.transform.position;
+        if (Vector3.Dot(a.Normal, b.Normal) < 0.98f || a.T == null || b.T == null) return false;
+        Vector3 to = b.At - a.At;
+        if (a.On != b.On) return false;
         float r = (a.Shown + b.Shown) * 0.45f * 1.6f + 0.13f;
-        return to.sqrMagnitude < r * r && Mathf.Abs(Vector3.Dot(to, a.Normal)) < 0.03f && a.G.transform.parent == b.G.transform.parent;
+        return to.sqrMagnitude < r * r && Mathf.Abs(Vector3.Dot(to, a.Normal)) < 0.03f;
     }
 
     // a mark of the atlas' (its rows of 4: straight drops, slanted ones, spatters 2 + 2 slanted, a spurt, a cast-off, a
@@ -215,9 +218,13 @@ public partial class Game
         {
             var g = kv.Key;
             var mi = kv.Value;
-            if (g == null || mi.Hole || !g.activeInHierarchy || Vector3.Dot(mi.Normal, normal) < 0.85f) continue;
-            Vector3 to = at - g.transform.position;
-            if (Mathf.Abs(Vector3.Dot(to, normal)) > 0.05f) continue;
+            if (mi.Hole || Vector3.Dot(mi.Normal, normal) < 0.85f) continue;
+            if (mi.On != null) mi.At = mi.T.position;
+            Vector3 to = at - mi.At;
+            // (far from it, or not on the same surface: nearly all of them)
+            float reach = mi.Pool ? mi.Shown * 0.45f + 0.04f : mi.Size;
+            if (Mathf.Abs(Vector3.Dot(to, normal)) > 0.05f || to.sqrMagnitude > reach * reach + 0.0026f) continue;
+            if (g == null || !g.activeInHierarchy) continue;
             if (mi.Pool)
             {
                 var tr = g.transform;
@@ -282,6 +289,7 @@ public partial class Game
         {
             var mi = kv.Value;
             if (!mi.Pool || kv.Key == null) continue;
+            if (mi.On != null) mi.At = mi.T.position;
             pools.Add(mi);
             mi.Near = mi.Grew || mi.Wet;
             if (!mi.Near) continue;
@@ -305,7 +313,7 @@ public partial class Game
                 if (b == a || !b.Near || !PoolsMeet(a, b)) continue;
                 now = true;
                 // one wholly under another, deep in it: nothing of it shows any more
-                float d = (a.G.transform.position - b.G.transform.position).magnitude;
+                float d = (a.At - b.At).magnitude;
                 if (under == null && d + a.Shown * 0.45f * 1.6f + 0.07f < b.Shown * 0.45f * 0.6f) { under = a; over = b; }
             }
             if (now) PoolProps(a);
