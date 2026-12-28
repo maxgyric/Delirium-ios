@@ -99,9 +99,10 @@ jobs:
 
   ipa:
     needs: unity
-    # (Intel: GitHub's arm64 Macs ran out twice, "not acquired by Runner ... capacity constraints"; the iPhone build
-    # is the same from either)
-    runs-on: macos-15-intel
+    # (GitHub runs out of one kind of Mac or the other, "not acquired by Runner": the arm64 ones twice, the Intel ones
+    # twice on 28 Dec 2026. The iPhone build is the same from either: when it happens, the other one, macos-15-intel. The
+    # repository's variable MAC_RUNNER picks it without a new commit: Re-run failed jobs then)
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     steps:
       - uses: actions/download-artifact@v4
         with:
