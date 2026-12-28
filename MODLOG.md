@@ -1453,3 +1453,25 @@ finger animations, Fire without holding Alt (no zoom), a white dot always, and e
   fired, reloaded, aimed and sprinted with no Lua errors, pictures looked at. Not tried on a phone yet.
 - Need more addons: Yamato wants the TFA base, King Crimson wants BA2 (Bizarre Adventures 2). Shotgun Reality's worlds are
   heavy Lua (10-20 ms a frame on this PC): cl_sr_quality defaults to 1 and the addon lowers it itself.
+
+## GMod weapons, round 6: a stand-in for missing bases, the bullet's camera for addons, automatics' sounds (28 Dec 2026)
+- Asked: a new addon (RTBR sniper rifle) had a model but no hands, sound or reload; Max Payne's bullet camera and slow
+  motion for addons too, with the addon's own bullet if it has one; one tap of Cry of Fear's automatics sounded a burst.
+- **Missing bases** (Resources/Gmod/gmod_base.lua.txt): the sniper's base (weapon_rtbr_base) is another addon. Any base that
+  isn't here now gets a stand-in: it reads damage, rate, spread, sounds, clip, reload times and sights under the names RTBR,
+  TFA, ArcCW, ARC9, CW 2.0 and M9K use, and shoots, reloads (whole or a shell at a time), aims, swings. Methods the weapon
+  calls of its base that nobody has are made to do nothing (found by reading its file). `TFA.Enum...` answers while the
+  weapon's file is read. With the real base's addon there, that's used. Yamato (TFA) loads without errors now, but its
+  fight is in TFA's own code: it still needs that addon.
+- **Bullet camera** (Gmod/GmodKillCam.cs, FxKillCam.cs): FireBullets at a man goes to KcTake; the hit, the damage and the
+  Lua's Callback wait till it lands (a shotgun's pellets together). An addon's own tracer effect flies instead of our bullet:
+  the fields of the effect that hold its far end are moved with the bullet; if it draws nothing, ours is drawn. In plain
+  slow motion the same end flies by itself. A thrown entity that's going to hit a man is followed as it is, time slowed so
+  the ride lasts 1-2 s. No scope or HUD over that camera; the trigger's let go while it's on.
+- **Sounds**: EmitSound keeps its voice by entity, file and channel: StopSound stops it, a new one on the same channel takes
+  its place, a .wav with a loop (smpl or cue chunk) loops till stopped, in slow motion as slow as the shots. Cry of Fear's MP5,
+  MP9 and FAMAS play a loop and a tail that starts with a shot: the loop's cut before its second shot when the trigger's up,
+  the tail goes on from after its own shot (GwGunLoop). HL2's own sounds that aren't on a phone: one of the game's guns.
+- "Modulate" materials ($mod2x: the sniper's scope) multiply what's behind them; SCREENFADE was missing.
+- Checked in tools/gmod-test (all weapons of his addons, the camera frame by frame), not on a phone. The real Nyan Gun
+  wasn't at hand: tested with an own rainbow tracer (tools/gmod-test/kctest).

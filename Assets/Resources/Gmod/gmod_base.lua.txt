@@ -1,0 +1,415 @@
+-- A weapon whose base isn't in your addons (SWEP.Base = "weapon_rtbr_base", a TFA, ArcCW, ARC9, CW 2.0, M9K weapon without
+-- its base's addon): the base is what makes it shoot, reload, sound and hold, so without it there's only a model. This
+-- stands in for any such base: it reads what the weapon says of itself (the names those bases use for its damage, its
+-- rate, its sounds, its reload's time, its sights) and does the ordinary things with it: a shot with its sound and its
+-- animation, a reload with the model's own, a look down the sights, hands. What a base does beyond that isn't here.
+local L = __lib
+local H = __h
+local call, EntityMeta, WeaponMeta = L.call, L.EntityMeta, L.WeaponMeta
+
+local B = {}
+for k, v in pairs(__weaponBase) do B[k] = v end
+B.Primary, B.Secondary = {}, { ClipSize = -1, DefaultClip = -1, Automatic = false, Ammo = "none" }
+__standInBase = B
+
+-- ---------------------------------------------------------------------------------------------------- what it says of itself
+-- the first of these names it has a value of that kind under, in SWEP.Primary or in SWEP
+local function says(t, kind, ...)
+    local p = rawget(t, "Primary")
+    for i = 1, select("#", ...) do
+        local k = select(i, ...)
+        for _, from in ipairs({ p or {}, t }) do
+            local v = rawget(from, k)
+            if v ~= nil and (type(v) == kind or (kind == "sound" and (type(v) == "string" and v ~= "" or type(v) == "table" and type(v[1]) == "string"))) then return v end
+        end
+    end
+    return nil
+end
+local function melee(t)
+    local h = tostring(t.HoldType or ""):lower()
+    return h:find("melee") or h == "knife" or h == "fist" or h == "sword" or type(t.Primary and t.Primary.Attacks) == "table"
+end
+function __standIn(t, name)
+    if rawget(t, "__stood") then return end
+    t.__stood = true
+    if type(rawget(t, "Primary")) ~= "table" then t.Primary = {} end
+    local p = t.Primary
+    if p.Damage == nil then p.Damage = says(t, "number", "BulletDamage", "DamageMax", "Damage", "ShootDamage", "DamagePerShot") end
+    if p.NumShots == nil then p.NumShots = says(t, "number", "NumShots", "NumberofShots", "NumberOfShots", "Num", "Shots", "BulletNum", "Pellets") end
+    if p.Delay == nil then
+        local v = says(t, "number", "FireDelay", "FireRate", "Delay", "RPM", "RateOfFire", "FireInterval")
+        if v and v > 0 then p.Delay = v > 8 and 60 / v or v end -- (rounds a minute, or seconds a round)
+    end
+    if p.Sound == nil then p.Sound = says(t, "sound", "ShootSound", "FireSound", "ShotSound", "SoundFire", "Sound", "AttackSound", "SwingSound") end
+    if p.Spread == nil then p.Spread = says(t, "number", "BulletSpread", "Cone", "HipSpread", "Spread") or says(t, "Vector", "BulletSpread", "Spread", "Cone") end
+    if p.Spread == nil then local moa = says(t, "number", "AccuracyMOA") if moa then p.Spread = moa * 0.00029 end end
+    if p.ClipSize == nil then p.ClipSize = says(t, "number", "ClipSize", "MagSize") end
+    if p.Automatic == nil then
+        local modes = rawget(t, "Firemodes") or rawget(t, "FireModes")
+        local m = type(modes) == "table" and modes[1]
+        if type(m) == "table" then p.Automatic = m.Mode == 2 or (tonumber(m.Mode) or 1) < 0 elseif type(m) == "string" then p.Automatic = m:lower():find("auto") ~= nil and not m:lower():find("semi") end
+    end
+    -- hands: a "c_" model has none of its own; a "v_" one may
+    if t.UseHands == nil then
+        local vm = tostring(rawget(t, "ViewModel") or ""):lower():gsub("\\", "/"):match("([^/]*)$") or ""
+        if vm ~= "" and vm:sub(1, 2) ~= "v_" then t.UseHands = true end
+    end
+end
+-- the base's own methods it calls that nobody has here: they do nothing (a Get gives 0, an Is false, a Can true)
+function __standFill(t, name)
+    if rawget(t, "__filled") then return end
+    t.__filled = true
+    local files = __wepFiles[tostring(name):lower()]
+    if not files then return end
+    local seen, made, vars = {}, {}, {}
+    for _, side in ipairs(files) do
+        for _, f in ipairs(side) do
+            local src = not seen[f] and H.file_read(f, "LUA")
+            seen[f] = true
+            if type(src) == "string" then
+                for args in src:gmatch("NetworkVar%s*(%b())") do for n in args:gmatch("[\"']([%w_]+)[\"']") do vars["Get" .. n] = true vars["Set" .. n] = true end end
+                for _, pat in ipairs({ "[Ss]elf:([%a_][%w_]*)%s*%(", "[Ss]elf%.Weapon:([%a_][%w_]*)%s*%(", "BaseClass%.([%a_][%w_]*)%s*%(", "[Ss]elf2%.([%a_][%w_]*)%s*%(" }) do
+                    for n in src:gmatch(pat) do
+                        if not made[n] and not vars[n] and t[n] == nil and B[n] == nil and WeaponMeta[n] == nil and EntityMeta[n] == nil then
+                            local give = nil
+                            if n:find("^GetIs") or n:find("^GetHas") or n:find("^Is") or n:find("^Has") or n:find("^Should") then give = false
+                            elseif n:find("^Can") then give = true
+                            elseif n:find("^Get") then give = 0 end
+                            t[n] = function() return give end
+                            made[n] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------------------------------------------- its animations
+local KIND = {
+    draw = { keys = { "draw", "deploy", "ready" }, acts = { "ACT_VM_DRAW", "ACT_VM_DEPLOY" }, pats = { "^draw", "deploy", "draw" } },
+    fire = { keys = { "fire", "shoot", "shot", "fire_rand1" }, acts = { "ACT_VM_PRIMARYATTACK" }, pats = { "^fire", "^shoot", "^shot", "shoot", "fire" }, no = { "dry", "empty", "last", "iron", "alt", "second" } },
+    reload = { keys = { "reload", "reload_norm", "wet" }, acts = { "ACT_VM_RELOAD" }, pats = { "^reload" }, no = { "empty", "start", "end", "finish" } },
+    reload_empty = { keys = { "reload_empty", "dry" }, acts = { "ACT_VM_RELOAD_EMPTY" }, pats = {} },
+    idle = { keys = { "idle" }, acts = { "ACT_VM_IDLE" }, pats = { "^idle" }, no = { "low", "empty" } },
+    swing = { keys = { "bash", "melee", "swing" }, acts = { "ACT_VM_HITCENTER", "ACT_VM_PRIMARYATTACK", "ACT_VM_SWINGHARD", "ACT_VM_HITLEFT", "ACT_VM_HITRIGHT" }, pats = { "swing", "slash", "attack", "stab", "hit" }, no = { "idle" } },
+}
+local function vmOf(w) local o = w:GetOwner() return o and o:GetViewModel() end
+-- a weapon's own table of them (ArcCW's and ARC9's Animations, CW 2.0's Animations, FA:S's Anims)
+local function entry(w, kind)
+    for _, k in ipairs({ "Animations", "Anims" }) do
+        local t = w[k]
+        if type(t) == "table" then
+            for _, want in ipairs(KIND[kind].keys) do
+                for n, e in pairs(t) do if tostring(n):lower() == want then return e end end
+            end
+        end
+    end
+end
+local function queue(w, list)
+    if type(list) ~= "table" then return end
+    local q = rawget(w, "__cues") or {}
+    for _, e in pairs(list) do
+        if type(e) == "table" then
+            local s, t = e.s or e.sound or (e.type == "sound" and e.value) or nil, tonumber(e.t or e.time) or 0
+            if type(s) == "table" then s = s[math.random(#s)] end
+            if type(s) == "string" and s ~= "" then q[#q + 1] = { at = CurTime() + t, s = s } end
+        end
+    end
+    rawset(w, "__cues", q)
+end
+local function has(w, kind)
+    local vm = vmOf(w)
+    if not IsValid(vm) then return nil end
+    local e = entry(w, kind)
+    local src = type(e) == "table" and (e.Source or e.anim or e[1]) or e
+    if type(src) == "table" then src = src[math.random(math.max(#src, 1))] end
+    if type(src) == "string" then
+        local i = vm:LookupSequence(src)
+        if i and i >= 0 then return i, e, src end
+    end
+    for _, a in ipairs(KIND[kind].acts) do
+        local i = _G[a] and vm:SelectWeightedSequence(_G[a]) or -1
+        if i and i >= 0 then return i, nil, vm:GetSequenceName(i) end
+    end
+    for _, pat in ipairs(KIND[kind].pats) do
+        for i = 0, (vm:GetSequenceCount() or 0) - 1 do
+            local n = tostring(vm:GetSequenceName(i)):lower()
+            if n:find(pat) then
+                local bad = false
+                for _, x in ipairs(KIND[kind].no or {}) do if n:find(x) then bad = true end end
+                if not bad then return i, nil, n end
+            end
+        end
+    end
+    return nil
+end
+-- played: how long it is (nil: it has none)
+local function play(w, kind)
+    local vm = vmOf(w)
+    local i, e, name = has(w, kind)
+    if not i then
+        if IsValid(vm) and (vm:GetSequenceCount() or 0) > 0 then return nil end
+        w:SendWeaponAnim(_G[KIND[kind].acts[1]]) -- (its model isn't here: the sandbox's own hands act it)
+        return w.__nw.__seqdur
+    end
+    vm:SendViewModelMatchingSequence(i)
+    local d = vm:SequenceDuration(i) or 1
+    w.__nw.__seqdur = d
+    w.__nw.__act = _G[vm:GetSequenceActivityName(i) or ""] or w.__nw.__act
+    if type(e) == "table" then queue(w, e.SoundTable) queue(w, e.EventTable) end
+    local s = w.Sounds
+    if type(s) == "table" and type(s[name]) == "table" then queue(w, s[name]) end -- (CW 2.0's)
+    s = w.EventTable
+    if type(s) == "table" then queue(w, s[name] or s[_G[vm:GetSequenceActivityName(i) or ""] or -1]) end -- (TFA's)
+    return d
+end
+local function sound(w, s)
+    if type(s) == "table" then s = s[math.random(math.max(#s, 1))] end
+    if type(s) == "string" and s ~= "" then w:EmitSound(s) return true end
+end
+local function idleAt(w, t) rawset(w, "__idleat", t) end
+
+-- ---------------------------------------------------------------------------------------------------- in hand
+function B:SetupDataTables() end
+function B:Initialize() self:SetHoldType(self.HoldType or "pistol") end
+function B:Deploy()
+    self:SetHoldType(self.HoldType or "pistol")
+    rawset(self, "__cues", nil) rawset(self, "__shell", nil) rawset(self, "__iron", 0)
+    self.__nw.__inreload = false
+    local d = play(self, "draw") or 0.4
+    sound(self, self.DeploySound or self.DrawSound)
+    local ready = type(self.ReadyTimings) == "table" and tonumber(self.ReadyTimings[ACT_VM_DRAW]) or math.min(d, 1.2)
+    self:SetNextPrimaryFire(CurTime() + ready)
+    self:SetNextSecondaryFire(CurTime() + ready)
+    idleAt(self, CurTime() + d)
+    return true
+end
+function B:Holster() rawset(self, "__cues", nil) rawset(self, "__shell", nil) self.__nw.__inreload = false return true end
+
+local function aiming(w) return (rawget(w, "__iron") or 0) > 0.5 end
+function B:GetShotsFired() return rawget(self, "__shots") or 0 end
+function B:SetShotsFired(n) rawset(self, "__shots", n) end
+function B:GetFireDuration() local t = rawget(self, "__firing") return t and CurTime() - t or 0 end
+function B:SetFireDuration() end
+function B:GetIronSights() return aiming(self) end
+B.GetIronsights, B.IsIronSighted, B.IsAiming = B.GetIronSights, B.GetIronSights, B.GetIronSights
+function B:GetReloading() return self.__nw.__inreload and true or false end
+B.IsReloading, B.GetIsReloading = B.GetReloading, B.GetReloading
+function B:GetBulletSpread()
+    local s = self.Primary.Spread
+    if isvector(s) then return s end
+    s = tonumber(s) or 0.02
+    if aiming(self) then s = tonumber(self.Primary.IronAccuracy) or s * 0.25 end
+    return Vector(s, s, s)
+end
+function B:GetPrimaryCone() return self:GetBulletSpread().x end
+
+-- HL2's machine gun kick: up and to a side, more the longer it's been firing
+function B:DoMachineGunKick(max, dur, slide)
+    local o = self:GetOwner()
+    if not o then return end
+    local k = math.Clamp((tonumber(dur) or 0) / math.max(tonumber(slide) or 1, 0.01), 0, 1) * (tonumber(max) or 1)
+    local side = math.random(2) == 1 and 1 or -1
+    o:ViewPunch(Angle(-(0.2 + k) * 0.5, side * (0.2 + k) / 3 * 0.5, side * (0.1 + k / 8) * 0.5))
+end
+function B:ApplyViewKick()
+    local o, p = self:GetOwner(), self.Primary
+    if not o then return end
+    local k = says(self:__cls(), "number", "Recoil", "KickUp", "ViewPunch") or math.Clamp((tonumber(p.Damage) or 25) * (tonumber(p.NumShots) or 1) / 45, 0.4, 3.5)
+    k = math.Clamp(k, 0.1, 6)
+    o:ViewPunch(Angle(-k, math.Rand(-k, k) * 0.35, 0))
+end
+function B:__cls() return __wepClasses[tostring(self.__classname):lower()] or self end
+
+function B:CanPrimaryAttack()
+    if self.__nw.__inreload then return false end
+    if (tonumber(self.Primary.ClipSize) or -1) > 0 and self:Clip1() <= 0 then
+        if rawget(self, "__shell") then return false end
+        self:EmitSound("Weapon_Pistol.Empty")
+        self:SetNextPrimaryFire(CurTime() + 0.25)
+        self:Reload()
+        return false
+    end
+    return true
+end
+function B:PrimaryAttack()
+    if melee(self) and (tonumber(self.Primary.ClipSize) or -1) <= 0 then return self:__swing() end
+    if not self:CanPrimaryAttack() then return end
+    local o, p, now = self:GetOwner(), self.Primary, CurTime()
+    if not o then return end
+    rawset(self, "__shell", nil)
+    if not rawget(self, "__firing") then rawset(self, "__firing", now) end
+    local spread = self:GetBulletSpread()
+    if type(spread) == "number" then spread = Vector(spread, spread, 0) end
+    local d = play(self, "fire") or 0.3
+    if not sound(self, p.Sound) then self:EmitSound("Weapon_AR2.Single") end
+    o:MuzzleFlash()
+    o:SetAnimation(PLAYER_ATTACK1)
+    local tracer = self.TracerName or self.Tracer or p.TracerName
+    o:FireBullets({ Num = math.Clamp(tonumber(p.NumShots) or 1, 1, 24), Src = o:GetShootPos(), Dir = o:GetAimVector(), Spread = spread, Tracer = 1,
+        TracerName = type(tracer) == "string" and tracer or nil, Force = tonumber(p.Force) or 2, Damage = tonumber(p.Damage) or 25, AmmoType = p.Ammo })
+    if (tonumber(p.ClipSize) or -1) > 0 then self:TakePrimaryAmmo(1) end
+    self:SetShotsFired(self:GetShotsFired() + 1)
+    self:SetNextPrimaryFire(now + math.Clamp(tonumber(p.Delay) or 0.12, 0.03, 4))
+    call(self, "ApplyViewKick")
+    idleAt(self, now + d)
+    rawset(self, "__lastshot", now + math.min(d, 0.65))
+end
+-- a blade: its next stroke, what's in front of it struck
+function B:__swing()
+    local o, p, now = self:GetOwner(), self.Primary, CurTime()
+    if not o then return end
+    local a = type(p.Attacks) == "table" and #p.Attacks > 0 and p.Attacks[(rawget(self, "__blow") or 0) % #p.Attacks + 1] or {}
+    rawset(self, "__blow", (rawget(self, "__blow") or 0) + 1)
+    local d
+    local vm, i = vmOf(self), nil
+    if a.act and IsValid(vm) then
+        if type(a.act) == "string" then i = vm:LookupSequence(a.act) else i = vm:SelectWeightedSequence(a.act) end
+        if i and i >= 0 then vm:SendViewModelMatchingSequence(i) d = vm:SequenceDuration(i) end
+    end
+    d = d or play(self, "swing") or 0.5
+    if not sound(self, a.snd or p.Sound) then self:EmitSound("Weapon_Crowbar.Single") end
+    o:SetAnimation(PLAYER_ATTACK1)
+    local reach = tonumber(a.len) or tonumber(p.MaxCombo and p.Length) or tonumber(self.Reach or self.Range) or 80
+    timer.Simple(math.Clamp(tonumber(a.delay) or 0.12, 0, 0.6), function()
+        if not IsValid(self) or not IsValid(o) then return end
+        o:FireBullets({ Num = 1, Src = o:GetShootPos(), Dir = o:GetAimVector(), Spread = Vector(), Tracer = 0, Distance = math.Clamp(reach, 50, 200), HullSize = 10,
+            Force = 5, Damage = tonumber(a.dmg) or tonumber(p.Damage) or 40 })
+    end)
+    self:SetNextPrimaryFire(now + math.Clamp(tonumber(a["end"]) or tonumber(p.Delay) or math.min(d, 0.9), 0.15, 3))
+    o:ViewPunch(isangle(a.viewpunch) and a.viewpunch or Angle(1.2, 1.5, 0))
+    idleAt(self, now + d)
+end
+
+-- ---------------------------------------------------------------------------------------------------- the reload
+function B:CanReload()
+    local max = self:GetMaxClip1()
+    return max > 0 and self:Clip1() < max and not self.__nw.__inreload and not rawget(self, "__shell") and CurTime() >= self:GetNextPrimaryFire()
+end
+function B:Reload()
+    if not self:CanReload() then return false end
+    local o, now, nw = self:GetOwner(), CurTime(), self.__nw
+    if o then o:SetAnimation(PLAYER_RELOAD) end
+    rawset(self, "__firing", nil)
+    self:SetShotsFired(0)
+    sound(self, self.ReloadSound or self.Primary.ReloadSound)
+    -- a tube: a round at a time
+    local vm = vmOf(self)
+    if IsValid(vm) and not self.ReloadTime and vm:SelectWeightedSequence(ACT_SHOTGUN_RELOAD_START) >= 0 then
+        self:SendWeaponAnim(ACT_SHOTGUN_RELOAD_START)
+        rawset(self, "__shell", now + (nw.__seqdur or 0.5))
+        idleAt(self, now + 99)
+        return true
+    end
+    local d = self:Clip1() <= 0 and has(self, "reload_empty") and play(self, "reload_empty") or play(self, "reload") or 1.6
+    local act = self:GetActivity()
+    local ready = type(self.ReadyTimings) == "table" and tonumber(self.ReadyTimings[act] or self.ReadyTimings[ACT_VM_RELOAD]) or d
+    local fill = tonumber(self.ReloadTime) or ready
+    if fill <= 0 or fill > 15 then fill = ready end
+    nw.__inreload = true
+    nw.__reloaddone = now + math.min(fill, ready)
+    self:SetNextPrimaryFire(now + ready)
+    self:SetNextSecondaryFire(now + ready)
+    idleAt(self, now + math.max(d, ready))
+    return true
+end
+local function shells(self, o)
+    local at = rawget(self, "__shell")
+    if not at or CurTime() < at then return end
+    if self:Clip1() < self:GetMaxClip1() and not (o:KeyDown(IN_ATTACK) and self:Clip1() > 0) then
+        self:SetClip1(self:Clip1() + 1)
+        self:SendWeaponAnim(ACT_VM_RELOAD)
+        sound(self, self.InsertSound or self.ShellInsertSound)
+        rawset(self, "__shell", CurTime() + math.Clamp(self.__nw.__seqdur or 0.5, 0.2, 1.2))
+    else
+        rawset(self, "__shell", nil)
+        self:SendWeaponAnim(ACT_SHOTGUN_RELOAD_FINISH)
+        local d = self.__nw.__seqdur or 0.5
+        self:SetNextPrimaryFire(CurTime() + math.min(d, 0.7))
+        idleAt(self, CurTime() + d)
+    end
+end
+
+-- ---------------------------------------------------------------------------------------------------- the sights
+local function sights(w)
+    local s = w.IronSightStruct or (type(w.IronSights) == "table" and w.IronSights) or nil
+    if type(s) == "table" and isvector(s.Pos) then return s.Pos, s.Ang, tonumber(s.Magnification) end
+    if isvector(w.IronSightsPos) then return w.IronSightsPos, w.IronSightsAng end
+    if isvector(w.AimPos) then return w.AimPos, w.AimAng end
+    if isvector(w.SightsPos) then return w.SightsPos, w.SightsAng end
+    return nil
+end
+function B:SecondaryAttack() end
+local function placed(pos, ang, p, a, k)
+    if a then
+        ang:RotateAroundAxis(ang:Right(), a[1] * k)
+        ang:RotateAroundAxis(ang:Up(), a[2] * k)
+        ang:RotateAroundAxis(ang:Forward(), a[3] * k)
+    end
+    if p then pos = pos + ang:Right() * (p.x * k) + ang:Forward() * (p.y * k) + ang:Up() * (p.z * k) end
+    return pos, ang
+end
+function B:GetViewModelPosition(pos, ang)
+    local k = rawget(self, "__iron") or 0
+    k = k * k * (3 - 2 * k)
+    local rest, turn = self.ActivePos or self.VMPos, self.ActiveAng or self.VMAng
+    if isvector(rest) and k < 1 then pos, ang = placed(pos, ang, rest, (isangle(turn) or isvector(turn)) and turn or nil, 1 - k) end
+    local p, a = sights(self)
+    if p and k > 0 then pos, ang = placed(pos, ang, p, a, k) end
+    return pos, ang
+end
+
+function B:Think()
+    local o, now = self:GetOwner(), CurTime()
+    if not o then return end
+    local q = rawget(self, "__cues")
+    if q and #q > 0 then
+        local keep = {}
+        for _, c in ipairs(q) do if c.at <= now then o:EmitSound(c.s) else keep[#keep + 1] = c end end
+        rawset(self, "__cues", keep)
+    end
+    shells(self, o)
+    local held = o:KeyDown(IN_ATTACK)
+    if not held then rawset(self, "__firing", nil) rawset(self, "__shots", 0) end
+    -- its sights, while Alt is held (one with its own SecondaryAttack does what that does)
+    if self.SecondaryAttack == B.SecondaryAttack and sights(self) then
+        local on = o:KeyDown(IN_ATTACK2) and not self.__nw.__inreload and not rawget(self, "__shell")
+        local was = rawget(self, "__sighted") or false
+        if on ~= was then
+            rawset(self, "__sighted", on)
+            local _, _, mag = sights(self)
+            local f = tonumber(self.Secondary and self.Secondary.IronFOV) or (mag and 75 / math.Clamp(mag, 1, 10)) or 58
+            o:SetFOV(on and f or 0, 0.2)
+        end
+        local k = rawget(self, "__iron") or 0
+        rawset(self, "__iron", math.Clamp(k + (on and 1 or -1) * FrameTime() / 0.2, 0, 1))
+    end
+    -- empty, and the shot's been seen: it reloads itself (as HL2's do)
+    if not held and self:GetMaxClip1() > 0 and self:Clip1() <= 0 and now >= math.max(self:GetNextPrimaryFire(), rawget(self, "__lastshot") or 0) and not self.__nw.__inreload and not rawget(self, "__shell") then
+        call(self, "Reload")
+    end
+    local at = rawget(self, "__idleat")
+    if at and now >= at then
+        local d = play(self, "idle")
+        idleAt(self, now + math.max(d or 5, 0.5) * 50) -- (it loops by itself)
+    end
+end
+
+-- the bases' own libraries their weapons speak to as they're read (TFA.Enum.ANIMATION_SEQ): when the base isn't here
+-- something that answers, so the rest of the weapon's file is read too
+local LIBS = { TFA = "^tfa_", ArcCW = "^arccw_", ARC9 = "^arc9_", CustomizableWeaponry = "^cw_" }
+local HOLLOW = {}
+HOLLOW.__index = function(t, k) local v = setmetatable({}, HOLLOW) rawset(t, k, v) return v end
+HOLLOW.__call = function() end
+local loadClasses = __gmod_load_classes
+function __gmod_load_classes()
+    local put = {}
+    for n in pairs(LIBS) do if rawget(_G, n) == nil then put[n] = setmetatable({}, HOLLOW) rawset(_G, n, put[n]) end end
+    loadClasses()
+    for n, t in pairs(put) do
+        local wanted = false
+        for _, c in pairs(__wepClasses) do local b = tostring(rawget(c, "Base") or ""):lower() if b:find(LIBS[n]) and not __wepClasses[b] then wanted = true end end
+        if not wanted and rawget(_G, n) == t then rawset(_G, n, nil) end
+    end
+end

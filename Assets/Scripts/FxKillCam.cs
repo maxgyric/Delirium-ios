@@ -22,6 +22,10 @@ public partial class Game
     float kcTurn, kcFar;
     const float kKcStay = 1.35f; // s on him after the hit
     bool kcPlaced, kcSwapped;
+    System.Action<Ray> kcLand;   // what the shot does when it's there (none: the gun's own: ShootWith)
+    bool kcPellets;
+    float kcSize = 1f;           // how big what's followed is (a bullet: 1): the camera stands off by it
+    int kcFrames;
     Vector3 kcHeroPos;           // the hero's own camera, kept
     Quaternion kcHeroRot, kcRot;
     float kcHeroFov;
@@ -51,7 +55,8 @@ public partial class Game
     }
 
     // A shot of the hero's about to hit `m`: true if the camera has taken it (it does the hitting then).
-    bool KcTake(Man m, Ray ray, Gun gun, Vector3 muzzle)
+    // (a GMod weapon's: `land` does it, `hurt` is what it takes: Gmod/GmodKillCam.cs)
+    bool KcTake(Man m, Ray ray, Gun gun, Vector3 muzzle, System.Action<Ray> land = null, bool pellets = false, float hurt = -1f)
     {
         if (killCam == 0 || kcOn != 0 || vrOn || paused || menuOpen || browserOpen || riding || !heroOn || cam == null) return false;
         if (m == null || m.Hero || m.Killed || m.Rising || m.Body == null || Time.unscaledTime < kcNext) return false;
@@ -59,7 +64,19 @@ public partial class Game
         Vector3 way = at - muzzle;
         float far = way.magnitude;
         if (far < 0.05f || BlockedByWorld(muzzle, way / far, far)) return false;
-        if (killCam == 1 && !KcKills(m, bone, gun, far)) return false;
+        if (killCam == 1 && !KcKills(m, bone, gun, far, hurt)) return false;
+        // (at arm's length there's nothing to ride: straight onto him)
+        KcBegin(m, gun, bone, at, muzzle, ray, far < 1.3f ? 0.12f : Mathf.Clamp(0.85f + far * 0.03f, 0.95f, 1.9f));
+        kcLand = land;
+        kcPellets = gun.Pellets || pellets;
+        if (far >= 1.3f) KcSound(1.5f / kcLen);
+        return true;
+    }
+
+    void KcBegin(Man m, Gun gun, Transform bone, Vector3 at, Vector3 muzzle, Ray ray, float len)
+    {
+        Vector3 way = at - muzzle;
+        float far = Mathf.Max(way.magnitude, 0.01f);
         kcMan = m; kcGun = gun; kcBone = bone;
         kcLocal = bone.InverseTransformPoint(at);
         kcFrom = kcBullet = muzzle;
@@ -70,24 +87,26 @@ public partial class Game
         kcT = 0f;
         kcHurry = 0f;
         kcPlaced = false;
-        // (at arm's length there's nothing to ride: straight onto him)
-        kcLen = far < 1.3f ? 0.12f : Mathf.Clamp(0.85f + far * 0.03f, 0.95f, 1.9f);
+        kcLen = len;
+        kcLand = null;
+        kcPellets = false;
+        kcSize = 1f;
+        kcFrames = 0;
+        kcEnt = -1;
         kcSlow = 0.05f;
         holdUntil = -1f;
         Time.timeScale = Mathf.Min(Time.timeScale, 0.22f);
         kickT *= 0.4f;
         kickPushV *= 0.3f;
-        if (far >= 1.3f) KcSound(1.5f / kcLen);
-        return true;
     }
 
     // will this shot finish him? (a guess: his health is only taken as it lands)
-    bool KcKills(Man m, Transform bone, Gun gun, float far)
+    bool KcKills(Man m, Transform bone, Gun gun, float far, float own = -1f)
     {
         if (god) return false;
         if (headshots && bone == m.Body.Bone("Head")) return true;
-        float hurt = gun.Damage;
-        if (gun.Pellets) hurt *= Mathf.Clamp01(1.25f - far / 14f);
+        float hurt = own >= 0f ? own : gun.Damage;
+        if (gun.Pellets && own < 0f) hurt *= Mathf.Clamp01(1.25f - far / 14f);
         return m.Health <= hurt;
     }
 
@@ -104,6 +123,12 @@ public partial class Game
         kcT += dt;
         if (kcOn == 1)
         {
+            kcFrames++;
+            if (kcEnt >= 0)
+            {
+                if (kcHurry > 0f) KcEnd(); else if (KcEntRides()) KcEntEnds();
+                return;
+            }
             if (kcT >= kcLen || kcHurry > 0f) KcStrike();
             if (kcHurry > 0f) KcEnd();
             return;
@@ -122,9 +147,13 @@ public partial class Game
         kcOn = 2;
         kcT = 0f;
         kcFar = -1f;
-        Missed(ray, m, kcGun);
-        Attacked(m);
-        ShootWith(m, ray, kcGun);
+        if (kcLand != null) kcLand(ray);
+        else
+        {
+            Missed(ray, m, kcGun);
+            Attacked(m);
+            ShootWith(m, ray, kcGun);
+        }
         kickT = Mathf.Max(kickT, 0.42f);
         if (!m.Killed) m.HurtAt = Time.time;
         Play(Sfx.Punch, kcAt, 0.55f);
@@ -137,6 +166,8 @@ public partial class Game
         // (an automatic held down: not one after another without a breath)
         kcNext = Time.unscaledTime + (kcGun != null && kcGun.Auto ? 2.6f : 0.5f);
         kcOn = 0;
+        GwKcDrop();
+        kcLand = null;
         kcMan = null;
         kcBone = null;
         heroNextFire = Mathf.Max(heroNextFire, Time.time + 0.05f);
@@ -157,7 +188,7 @@ public partial class Game
         }
         kcPlaced = true;
         KcSwap(true);
-        if (kcOn == 1) KcDraw();
+        if (kcOn == 1 && !GwKcOwn) KcDraw();
     }
 
     // the camera's the bullet's (or the hero's again)
@@ -175,16 +206,27 @@ public partial class Game
         Vector3 to = KcTarget(), d = to - kcFrom;
         float far = Mathf.Max(d.magnitude, 0.01f);
         d /= far;
-        kcDir = d;
-        kcBullet = kcFrom + d * (far * KcAlong(u, far, kcLen));
+        if (kcEnt >= 0)
+        {
+            // (a projectile: where it really is, the way it's really going)
+            d = kcDir;
+            u = Mathf.Clamp01(Mathf.Max(1f - Vector3.Distance(kcBullet, to) / Mathf.Max(kcEntFar, 0.1f), Mathf.Min(u, 0.5f)));
+        }
+        else
+        {
+            kcDir = d;
+            float along = KcAlong(u, far, kcLen);
+            kcBullet = kcFrom + d * (far * along);
+            if (gwFlyOwn && gwHeld.Count > 0) { Vector3 q = ToSrc(kcBullet); gw.Call("__gmod_kc_fly", along, q.x, q.y, q.z); } // (the addon's own tracer goes with it)
+        }
         Vector3 right = Vector3.Cross(Vector3.up, d);
         right = right.sqrMagnitude > 1e-4f ? right.normalized : cam.transform.right;
         Vector3 up = Vector3.Cross(d, right);
         // beside the gun as it leaves, then round behind it, close; near him the bullet draws away and goes in
         float swing = Ease(0f, 0.36f, u), away = Ease(0.68f, 1f, u);
-        float behind = Mathf.Lerp(Mathf.Lerp(-0.05f, 0.36f, swing), Mathf.Min(1.45f, 0.5f + far * 0.3f), away);
-        float side = Mathf.Lerp(Mathf.Lerp(0.40f, 0.060f, swing), 0.40f, away);
-        float high = Mathf.Lerp(Mathf.Lerp(0.03f, 0.062f, swing), 0.17f, away);
+        float behind = Mathf.Lerp(Mathf.Lerp(-0.05f, 0.36f * kcSize, swing), Mathf.Max(Mathf.Min(1.45f, 0.5f + far * 0.3f), 0.36f * kcSize), away);
+        float side = Mathf.Lerp(Mathf.Lerp(0.40f * Mathf.Min(kcSize, 2.5f), 0.060f * kcSize, swing), 0.40f * Mathf.Min(kcSize, 2f), away);
+        float high = Mathf.Lerp(Mathf.Lerp(0.03f, 0.062f * kcSize, swing), 0.17f * Mathf.Min(kcSize, 2.5f), away);
         Vector3 near = kcBullet - d * behind;
         kcPos = KcClear(near, near + right * side + up * high, 0.06f);
         // at the bullet, then past it to where it's going
@@ -292,7 +334,7 @@ public partial class Game
         float spin = kcT * 640f;
         var q = Quaternion.LookRotation(kcDir, y) * Quaternion.Euler(0f, 0f, -spin);
         kcV.Clear(); kcN.Clear(); kcC.Clear(); kcI.Clear();
-        if (kcGun.Pellets)
+        if (kcPellets)
         {
             // a shotgun's: a handful of shot opening out as it goes
             float out_ = 0.012f + 0.045f * Mathf.Clamp01((kcBullet - kcFrom).magnitude / 6f);
@@ -327,12 +369,12 @@ public partial class Game
         const int kSides = 14, kRings = 22, kCone = 8;
         kcV.Clear(); kcN.Clear(); kcC.Clear(); kcU.Clear(); kcI.Clear();
         float gone = (kcBullet - kcFrom).magnitude, long_ = Mathf.Min(gone, 3.2f);
-        float wide = kcGun.Pellets ? 1.7f : 1f;
+        float wide = kcPellets ? 1.7f : 1f;
         for (int i = 0; i <= kRings; i++)
         {
             float k = i / (float)kRings, s = long_ * k * k, r = (0.0075f + 0.020f * Mathf.Pow(s, 0.62f)) * wide;
             float a = Mathf.Clamp01(s / 0.05f) * (1f - k) * (1f - k * 0.4f);
-            KcRing(kcBullet - kcDir * (s + 0.012f), x, y, r, 0.25f, s, a * (kcGun.Pellets ? 0.45f : 0.9f), kSides, i > 0, 0f);
+            KcRing(kcBullet - kcDir * (s + 0.012f), x, y, r, 0.25f, s, a * (kcPellets ? 0.45f : 0.9f), kSides, i > 0, 0f);
         }
         float open = Mathf.Clamp01(gone / 0.6f);
         for (int i = 0; i <= kCone; i++)

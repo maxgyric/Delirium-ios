@@ -280,7 +280,7 @@ public partial class Game
         // worked out of Kv
         public GwTexture Base, Bump, Detail, PhongExp, SelfMask;
         public int Frame, DetailFrame, ProxyAt = -1, ProxyEnt;
-        public bool Additive, Translucent, AlphaTest, NoCull, IgnoreZ, VertexColor, VertexAlpha, SelfIllum, Phong, Rim, NoFog, Model, HalfLambert, NoDraw, Refract, EnvBaseAlpha;
+        public bool Additive, Translucent, AlphaTest, NoCull, IgnoreZ, VertexColor, VertexAlpha, SelfIllum, Phong, Rim, NoFog, Model, HalfLambert, NoDraw, Refract, EnvBaseAlpha, Modulate, Mod2x;
         public float Alpha = 1f, AlphaRef = 0.5f, PhongBoost = 1f, PhongExpo = 5f, RimBoost = 1f, RimExpo = 4f, DetailScale = 4f, DetailBlend = 1f, EnvMuch;
         public int DetailMode;
         public Vector3 Tint = Vector3.one, PhongFresnel = new Vector3(0f, 0.5f, 1f), PhongTint = Vector3.one, SelfTint = Vector3.one, EnvTint = Vector3.one;
@@ -422,6 +422,9 @@ public partial class Game
         m.AlphaRef = GwF(kv, "$alphatestreference", 0.5f);
         if (m.AlphaRef <= 0.01f) m.AlphaRef = 0.5f;
         m.Tint = Vector3.Scale(GwV(kv, "$color", Vector3.one), GwV(kv, "$color2", Vector3.one));
+        m.Modulate = m.Shader.StartsWith("modulate");
+        m.Mod2x = m.Modulate && F("$mod2x");
+        if (m.Mod2x) m.Tint *= 2.297f; // (Source doubles it in gamma space: a middle grey leaves what's there as it is)
         m.Phong = F("$phong");
         m.Bump = m.Model && S("$bumpmap") != null ? GwTexOf(S("$bumpmap"), true) : null;
         m.PhongExp = m.Phong && S("$phongexponenttexture") != null ? GwTexOf(S("$phongexponenttexture"), true) : null;

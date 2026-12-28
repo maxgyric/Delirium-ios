@@ -117,7 +117,8 @@ public partial class Game
         var s = new GwState { Tex = m.Base, Frame = m.Frame, SrcA = 1, DstA = 10, Mask = 15, StComp = 8, StRead = 255, StWrite = 255, UvX = m.UvX, UvY = m.UvY, Tint = new Color(m.Tint.x, m.Tint.y, m.Tint.z, m.Alpha) };
         bool see = m.Alpha < 0.999f || m.VertexAlpha || (m.Translucent || m.AlphaTest) && m.Base != null && m.Base.Alpha;
         s.TexAlpha = m.Translucent || m.AlphaTest || m.VertexAlpha || m.Additive;
-        if (m.Additive) { s.Src = (byte)(see ? 5 : 1); s.Dst = 1; }
+        if (m.Modulate) { s.Src = 2; s.Dst = (byte)(m.Mod2x ? 3 : 0); } // (a scope's glass: what's behind times its picture)
+        else if (m.Additive) { s.Src = (byte)(see ? 5 : 1); s.Dst = 1; }
         else if (see && !(m.AlphaTest && !m.VertexAlpha)) { s.Src = 5; s.Dst = 10; }
         else { s.Src = 1; s.Dst = 0; }
         s.Cut = m.AlphaTest ? m.AlphaRef : -1f;

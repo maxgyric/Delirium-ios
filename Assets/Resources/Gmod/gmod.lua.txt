@@ -328,6 +328,7 @@ COLLISION_GROUP_NONE = 0 COLLISION_GROUP_DEBRIS = 1 COLLISION_GROUP_DEBRIS_TRIGG
 COLLISION_GROUP_INTERACTIVE = 4 COLLISION_GROUP_PLAYER = 5 COLLISION_GROUP_BREAKABLE_GLASS = 6 COLLISION_GROUP_VEHICLE = 7
 COLLISION_GROUP_PLAYER_MOVEMENT = 8 COLLISION_GROUP_NPC = 9 COLLISION_GROUP_IN_VEHICLE = 10 COLLISION_GROUP_WEAPON = 11
 COLLISION_GROUP_VEHICLE_CLIP = 12 COLLISION_GROUP_PROJECTILE = 13 COLLISION_GROUP_WORLD = 20
+SCREENFADE = { IN = 1, OUT = 2, MODULATE = 4, STAYOUT = 8, PURGE = 16 }
 CHAN_REPLACE = -1 CHAN_AUTO = 0 CHAN_WEAPON = 1 CHAN_VOICE = 2 CHAN_ITEM = 3 CHAN_BODY = 4 CHAN_STREAM = 5 CHAN_STATIC = 6
 SNDLVL_NONE = 0 SNDLVL_GUNFIRE = 140 SNDLVL_NORM = 75 SNDLVL_TALKING = 80 SNDLVL_STATIC = 66
 MASK_SHOT = 1174421507 MASK_SOLID = 33570827 MASK_PLAYERSOLID = 33636363 MASK_NPCSOLID = 33701899 MASK_WATER = 16432
@@ -589,6 +590,16 @@ local function resolveSound(name, level, pitch, volume, chan)
     return file, volume or 1, pitch or 100, level or 75, chan or 0
 end
 _G.__resolveSound = resolveSound
+-- every file a script's sound may be (StopSound: whichever it was)
+function __soundFiles(name)
+    if not name or name == "" then return {} end
+    local s = soundScripts[tostring(name):lower()]
+    local l = s and s.sound or name
+    if type(l) ~= "table" then l = { l } end
+    local r = {}
+    for _, f in ipairs(l) do if type(f) == "string" then r[#r + 1] = (f:gsub("^[%^%)%(%*#<>@!%?]+", ""):gsub("\\", "/")) end end
+    return r
+end
 function surface.PlaySound(name) local f, v, p = resolveSound(name) if f then H.emit(0, f, v, p, 0, 0) end end
 function sound.Play(name, pos, level, pitch, volume) local f, v, p, l = resolveSound(name, level, pitch, volume) if f then H.emit_at(f, pos.x, pos.y, pos.z, v, p, l) end end
 -- CreateSound: a looping sound on an entity (a minigun's spin)
@@ -912,10 +923,14 @@ function EntityMeta:SetMaxHealth() end
 function EntityMeta:Alive() return H.ent_health(self.__id) > 0 end
 function EntityMeta:WaterLevel() return tonumber(H.ent_water(self.__id)) or 0 end
 function EntityMeta:EmitSound(name, level, pitch, volume, chan)
+    -- (a weapon's own sounds go on its weapon channel when nothing says otherwise)
+    if chan == nil and rawget(self, "__kind") == "Weapon" and not sound.GetProperties(name) then chan = CHAN_WEAPON end
     local f, v, p, l, c = resolveSound(name, level, pitch, volume, chan)
     if f then H.emit(self.__id, f, v, p, l, c) end
 end
-function EntityMeta:StopSound(name) local f = resolveSound(name) if f then H.stopsound(self.__id, f) end end
+function EntityMeta:StopSound(name)
+    for _, f in ipairs(__soundFiles(name)) do H.stopsound(self.__id, f) end
+end
 function EntityMeta:TakeDamage(d, attacker, inflictor)
     local p = self:GetPos()
     H.ent_hurt(self.__id, d or 0, attacker and attacker.__id or -1, 0, 0, 0, p.x, p.y, p.z, DMG_GENERIC)
@@ -1577,7 +1592,7 @@ function EntityMeta:__fire(b)
         local sx, sy = (math.random() + math.random() - 1) * spread.x, (math.random() + math.random() - 1) * spread.y
         local d = (dir + r * sx + u * sy):GetNormalized()
         local dist = b.Distance or 56756
-        local t = { H.bullet(attacker.__id or 0, inflictor and inflictor.__id or 0, src.x, src.y, src.z, d.x, d.y, d.z, dist, dmg, b.Force or 1, tname, tfreq, ign and ign.__id or -1, b.HullSize or 0, customImpact and 1 or 0, luaTracer and 1 or 0) }
+        local t = { H.bullet(attacker.__id or 0, inflictor and inflictor.__id or 0, src.x, src.y, src.z, d.x, d.y, d.z, dist, dmg, b.Force or 1, tname, tfreq, ign and ign.__id or -1, b.HullSize or 0, customImpact and 1 or 0, luaTracer and 1 or 0, num) }
         -- (hit, x, y, z, nx, ny, nz, ent, fraction, mattype, hitsky, hitworld, hitgroup)
         local tr = {
             Hit = t[1], HitPos = V(t[2], t[3], t[4]), HitNormal = V(t[5], t[6], t[7]), Entity = t[8] and ents_by_id[t[8]] or GetWorld(),
@@ -1587,24 +1602,28 @@ function EntityMeta:__fire(b)
             SurfaceProps = 0, MatType2 = 0, DispFlags = 0, Contents = 1,
         }
         -- the bullet's tracer when it's an addon's own effect (Start: the gun, Origin: where it struck)
+        local held = t[14] == true -- (the bullet's camera is flying it to him: what it does there waits)
         if luaTracer and (i - 1) % math.max(tfreq, 1) == 0 then
             local ed = EffectData()
             ed:SetStart(src) ed:SetOrigin(tr.HitPos) ed:SetEntity(inflictor) ed:SetAttachment(1) ed:SetScale(5000)
             ed:SetNormal(d) ed:SetFlags(0)
-            util.Effect(tname, ed)
+            __flying(held, inflictor:GetTracerShootPos(src, inflictor, 1), tr.HitPos, function() util.Effect(tname, ed) end)
         end
-        -- the weapon's own impact (DoImpactEffect true: no other)
-        if customImpact and tr.Hit and not tr.HitSky then
-            local ok, own = pcall(inflictor.DoImpactEffect, inflictor, tr, DMG_BULLET)
-            if not (ok and own) then H.impact(tr.HitPos.x, tr.HitPos.y, tr.HitPos.z, tr.HitNormal.x, tr.HitNormal.y, tr.HitNormal.z, d.x, d.y, d.z) end
+        local function land()
+            -- the weapon's own impact (DoImpactEffect true: no other)
+            if customImpact and tr.Hit and not tr.HitSky then
+                local ok, own = pcall(inflictor.DoImpactEffect, inflictor, tr, DMG_BULLET)
+                if not (ok and own) then H.impact(tr.HitPos.x, tr.HitPos.y, tr.HitPos.z, tr.HitNormal.x, tr.HitNormal.y, tr.HitNormal.z, d.x, d.y, d.z) end
+            end
+            if b.Callback then
+                local di = DamageInfo()
+                di:SetDamage(dmg) di:SetAttacker(attacker) di:SetInflictor(inflictor) di:SetDamageType(DMG_BULLET)
+                di:SetDamagePosition(tr.HitPos) di:SetDamageForce(d * (b.Force or 1) * 100)
+                local ok, e = pcall(b.Callback, attacker, tr, di)
+                if not ok then H.log("[FireBullets callback] " .. tostring(e)) end
+            end
         end
-        if b.Callback then
-            local di = DamageInfo()
-            di:SetDamage(dmg) di:SetAttacker(attacker) di:SetInflictor(inflictor) di:SetDamageType(DMG_BULLET)
-            di:SetDamagePosition(tr.HitPos) di:SetDamageForce(d * (b.Force or 1) * 100)
-            local ok, e = pcall(b.Callback, attacker, tr, di)
-            if not ok then H.log("[FireBullets callback] " .. tostring(e)) end
-        end
+        if held then __heldHits[#__heldHits + 1] = land else land() end
         hook.Run("EntityFireBullets", self, b)
     end
 end
@@ -1826,7 +1845,7 @@ function baseclass.Get(name)
         local low = name:lower()
         local c = (__wepClasses and __wepClasses[low]) or (__entClasses and __entClasses[low]) or ((low == "weapon_base" or low == "weapon_cs_base") and __weaponBase) or nil
         if c then return c[k] end
-        if low:find("weapon") then return __weaponBase[k] end
+        if __entClasses and __entClasses[low] == nil and (low:find("weapon") or __missingBases[low]) then return __standInBase[k] end
         return nil
     end })
     baseclasses[name] = p
@@ -1852,29 +1871,32 @@ local function resolved(name, depth)
     local base = t.Base
     if base and tostring(base):lower() ~= tostring(name):lower() then
         local b = __baseClass(base, depth + 1)
-        if b == __weaponBase and not tostring(base):lower():find("^weapon_") and t.UseHands == nil then t.UseHands = true end -- (its base isn't here to say so)
+        local stand = b and (b == __standInBase or rawget(b, "__stood")) -- (its base, or its base's, isn't here: what it says of itself is read)
+        if stand then __standIn(t, name) end
         if b then
             for k, v in pairs(b) do
-                if t[k] == nil then t[k] = v
+                if k == "__stood" or k == "__filled" then
+                elseif t[k] == nil then t[k] = v
                 elseif type(v) == "table" and type(t[k]) == "table" and (k == "Primary" or k == "Secondary") then
                     for kk, vv in pairs(v) do if t[k][kk] == nil then t[k][kk] = vv end end
                 end
             end
             t.BaseClass = b
         end
+        if stand then __standFill(t, name) end
     end
     return t
 end
 -- the weapon_base and any base not in an addon: Garry's Mod's own base, minimal
-local missingBases
+local missingBases = {}
+_G.__missingBases = missingBases
 function __baseClass(base, depth)
     base = tostring(base):lower()
     if wepClasses[base] then return resolved(base, depth) end
     if base == "weapon_base" or base == "weapon_cs_base" or base == "" or base == "nil" then return __weaponBase end
     -- a base from another addon that isn't here (ARC9, ArcCW, CW 2.0, MW Base...): said once, Garry's Mod's own used
-    missingBases = missingBases or {}
-    if not missingBases[base] then missingBases[base] = true H.log("[" .. base .. "] this weapon base isn't in your addons: subscribe to it too (its weapons need it)") end
-    return __weaponBase
+    if not missingBases[base] then missingBases[base] = true H.log("[" .. base .. "] this weapon base isn't in your addons: a stand-in is used (with its own addon too, it works as in Garry's Mod)") end
+    return __standInBase
 end
 function weapons.Get(name) local t = resolved(name) return t and table.Copy(t) end
 function weapons.IsBasedOn(name, base) local t = wepClasses[tostring(name):lower()] while t do if t.ClassName == base then return true end t = t.BaseClass end return false end
@@ -1935,6 +1957,54 @@ effects = stublib({})
 function effects.Register(t, name) __effectClasses[tostring(name):lower()] = t end
 function effects.Create(name) return __effectClasses[tostring(name):lower()] end
 local liveEffects = {}
+-- a tracer of the addon's own in the air: the effects made by `make` have their far end carried along from `from` to `to`,
+-- with the bullet's camera (held: it says how far, __gmod_kc_fly), or by themselves in slow motion, where a beam that's
+-- there all at once would be no bullet
+local flights = {}
+__heldHits = {}
+local function flightAt(f, k, p)
+    p = p or f.from + (f.to - f.from) * math.Clamp(k, 0.002, 1)
+    for _, x in ipairs(f.ends) do rawset(x[1], x[2], V(p.x, p.y, p.z)) end
+end
+function __flying(held, from, to, make)
+    local slow = H.timescale()
+    if not held and slow > 0.9 then make() return end
+    local was = #liveEffects
+    make()
+    local f = { from = V(from.x, from.y, from.z), to = V(to.x, to.y, to.z), ends = {}, held = held, t0 = CurTime(), dur = math.max((to - from):Length() / 5100, 0.01) }
+    for i = was + 1, #liveEffects do
+        local inst = liveEffects[i].inst
+        liveEffects[i].flies = held
+        for _, t in ipairs({ inst, rawget(inst, "__class") }) do
+            for k, v in pairs(t) do if isvector(v) and v:DistToSqr(to) < 4 then f.ends[#f.ends + 1] = { t, k } end end
+        end
+    end
+    if #f.ends == 0 then return end
+    flightAt(f, 0)
+    flights[#flights + 1] = f
+end
+-- (how far of the way, and where the bullet is: a shotgun's others spread out from it)
+function __gmod_kc_fly(k, x, y, z)
+    local p, main = V(x, y, z), nil
+    for _, f in ipairs(flights) do if f.held then main = main or f flightAt(f, k, p + (f.to - main.to) * k) end end
+end
+function __gmod_kc_land()
+    local l = __heldHits
+    __heldHits = {}
+    for i = #flights, 1, -1 do if flights[i].held then flightAt(flights[i], 1) table.remove(flights, i) end end
+    for _, fn in ipairs(l) do local ok, e = pcall(fn) if not ok then H.log("[a bullet's hit] " .. tostring(e)) end end
+end
+function __gmod_kc_drop() __heldHits = {} for i = #flights, 1, -1 do if flights[i].held then flightAt(flights[i], 1) table.remove(flights, i) end end end
+local function runFlights()
+    for i = #flights, 1, -1 do
+        local f = flights[i]
+        if not f.held then
+            local k = (CurTime() - f.t0) / f.dur
+            flightAt(f, k)
+            if k >= 1 then table.remove(flights, i) end
+        end
+    end
+end
 function __runEffect(name, data)
     local c = __effectClasses[name]
     local e = instance(c)
@@ -1965,7 +2035,9 @@ end
 _G.__drawEffects = function()
     for _, e in ipairs(liveEffects) do
         if e.c.Render then
+            local n = e.flies and H.draw_ops() or 0
             local ok, err = pcall(e.c.Render, e.inst)
+            if e.flies and H.draw_ops() > n then e.flies = nil H.kc_drew() end
             if not ok then H.log("[effect " .. tostring(rawget(e.inst, "__classname")) .. ":Render] " .. tostring(err)) e.until_ = 0 end
         end
     end
@@ -2118,9 +2190,12 @@ local function loadClassFolder(root, global, register)
         local S, okS = runSide(c.sv, global, folder, true)
         local C, okC = runSide(c.cl, global, folder, false)
         local t = merge(S, C)
+        if global == "SWEP" then __wepFiles[c.name:lower()] = { c.sv, c.cl } end
         if okS or okC or next(t) then register(t, c.name) end
     end
 end
+local wepFiles = {}
+_G.__wepFiles = wepFiles
 function __gmod_load_classes()
     loadClassFolder("entities/", "ENT", function(t, n) scripted_ents.Register(t, n) end)
     loadClassFolder("effects/", "EFFECT", function(t, n) effects.Register(t, n) end)
@@ -2136,6 +2211,7 @@ function __gmod_weapon_list()
     local lines = {}
     for _, n in ipairs(wepOrder) do
         local ok, t = pcall(resolved, n)
+        if not ok then H.log("[" .. n .. "] " .. tostring(t)) end
         if ok and t and (t.Spawnable or t.AdminSpawnable or t.AdminOnly ~= nil) and n:sub(1, 5) ~= "base_" and not n:match("_base$") and t.Base ~= "bobs_blacklisted" then
             lines[#lines + 1] = table.concat({ n, tostring(t.PrintName or n), tostring(t.Category or "Other"), tostring(t.HoldType or "pistol"),
                 tostring(t.WorldModel or ""), tostring(t.ViewModel or ""), tostring(t.MuzzleAttachment or "1"),
@@ -2288,7 +2364,11 @@ function __gmod_weapon_frame(id)
     local function held(k) return bit32.band(down, k) ~= 0 end
     if held(IN_ATTACK) and not nw.__inreload and now >= (nw.__nextp or 0) then
         local auto = w.Primary and w.Primary.Automatic
-        if auto or pressed(IN_ATTACK) then call(w, "PrimaryAttack") end
+        if auto or pressed(IN_ATTACK) then
+            call(w, "PrimaryAttack")
+            local gap = (nw.__nextp or 0) - now
+            if gap > 0 then H.shot_every(gap) end
+        end
     end
     if held(IN_ATTACK2) and not nw.__inreload and now >= (nw.__nexts or 0) then
         local auto = w.Secondary and w.Secondary.Automatic
@@ -2318,6 +2398,7 @@ function __gmod_frame()
             end
         end
     end
+    runFlights()
     runEffects()
     flushParticles()
     __frameEnd()

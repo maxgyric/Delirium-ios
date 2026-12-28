@@ -36,8 +36,9 @@ public partial class Game
         GwTexturesUpdate();
         GwWorldUpdate();
         bool fp = GwFirstPerson;
-        GwBodyShown(!fp);
-        if (kcOn != 0) fp = false; // (the bullet's camera)
+        // (the bullet's camera: he's there to be seen once it's gone from beside him)
+        GwBodyShown(!fp || kcOn == 2 || (kcOn == 1 && kcT > kcLen * 0.35f));
+        if (kcOn != 0) fp = false;
         GwFog(!vrOn);
         GwLightLook();
         GwLampsUpdate(Time.deltaTime);
@@ -63,12 +64,15 @@ public partial class Game
         // the screen: its effects, then the HUD
         gwpScreen.Clear();
         gwpHud.Clear();
-        gwp = gwpScreen; GwRenderReset();
-        gw.Call("__gmod_phase", "screen", gwWeaponEnt);
-        gwp = gwpHud; GwRenderReset();
-        gwrLens = GwLens.Flat;
-        var own = gw.Call("__gmod_phase", "hud", gwWeaponEnt);
-        gwOwnCrosshair = own != null && own.CastToBool();
+        if (kcOn == 0) // (no scope, no HUD over the bullet's camera)
+        {
+            gwp = gwpScreen; GwRenderReset();
+            gw.Call("__gmod_phase", "screen", gwWeaponEnt);
+            gwp = gwpHud; GwRenderReset();
+            gwrLens = GwLens.Flat;
+            var own = gw.Call("__gmod_phase", "hud", gwWeaponEnt);
+            gwOwnCrosshair = own != null && own.CastToBool();
+        }
         gwp = null;
         GwRecord(gwpSky, home, size);
         GwRecord(gwpSolid, home, size);

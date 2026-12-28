@@ -366,7 +366,7 @@ function __gmod_vm_event(id, ev, opt, name)
     if not ok then H.log("[" .. tostring(w.__classname) .. ":FireAnimationEvent] " .. tostring(done)) elseif done then return end
     name = tostring(name or "")
     if ev == 5004 or ev == 1004 or ev == 1008 or name == "AE_CL_PLAYSOUND" or name == "AE_SV_PLAYSOUND" then
-        if opt ~= "" then EntityMeta.EmitSound(w, opt) end
+        if opt ~= "" then EntityMeta.EmitSound(vmEnt, opt) end -- (from the view model: its reload's sounds don't cut the weapon's)
     elseif ev == 5001 or ev == 5003 or ev == 5011 or ev == 5021 or ev == 5031 or ev == 21 or ev == 22 or name == "AE_MUZZLEFLASH" then H.ply_muzzle(w.__id)
     end
 end

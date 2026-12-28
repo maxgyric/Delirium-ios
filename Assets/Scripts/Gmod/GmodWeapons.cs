@@ -123,6 +123,7 @@ public partial class Game
         public float Health = 100f;
         public int Owner = -1, Parent = -1;
         public Man Man;              // one of the men here
+        public float Born;           // when the bullet's camera first saw it (GmodKillCam.cs)
     }
     readonly Dictionary<int, GwEnt> gwEnts = new Dictionary<int, GwEnt>();
     readonly Dictionary<Man, int> gwManIds = new Dictionary<Man, int>();
@@ -153,7 +154,7 @@ public partial class Game
         Script.GlobalOptions.Platform = new MoonSharp.Interpreter.Platforms.LimitedPlatformAccessor(); // (MoonSharp's setup here, on the main thread)
         // (Resources/Gmod/gmod.lua.txt: its name keeps ".lua", only ".txt" goes)
         var text = new List<(string name, string code)>();
-        foreach (string n in new[] { "gmod", "gmod_draw", "gmod_view" })
+        foreach (string n in new[] { "gmod", "gmod_draw", "gmod_view", "gmod_base" })
         {
             var lib = Resources.Load<TextAsset>("Gmod/" + n + ".lua") ?? Resources.Load<TextAsset>("Gmod/" + n);
             if (lib == null) { gwState = 3; gwNote = "no Garry's Mod library in the build"; return; }
@@ -299,6 +300,7 @@ public partial class Game
             GwHost(lua2);
             GwMaterialsHost(lua2);
             GwRenderHost(lua2);
+            GwKillCamHost(lua2);
             GwModelsHost(lua2);
             GwViewHost(lua2);
             GwMoreHost(lua2);
@@ -639,7 +641,7 @@ public partial class Game
         }
         if (Input.GetKeyDown(KeyCode.R)) gwReloadReq = true;
         int keys = 0;
-        if (gwAttack) keys |= 1;           // IN_ATTACK
+        if (gwAttack && kcOn == 0) keys |= 1; // IN_ATTACK (not while the bullet's camera is on)
         if (gwAlt) keys |= 2048;           // IN_ATTACK2
         if (gwReloadReq || gwReloadId != kNone || Input.GetKey(KeyCode.R)) keys |= 8192; // IN_RELOAD (held as long as the button is: some weapons do more with it)
         if (heroOn && Input.GetKey(KeyCode.E)) keys |= 32; // IN_USE
@@ -673,6 +675,7 @@ public partial class Game
             }
         }
         GwEntsMove(dt);
+        GwKcProjectiles(); // (one that's going to hit a man: the bullet's camera goes with it: GmodKillCam.cs)
         GwParticlesUpdate(dt);
         GwRigEvents();
         GwLoopsUpdate();
@@ -1077,10 +1080,12 @@ public partial class Game
         L.Def("particle", a => { if (OnMain) GwParticle(a); return Nil; });
         L.Def("decal", a => Nil);
         // sound
-        L.Def("emit", a => { if (OnMain) GwSound((int)a[0].Number, a[1].CastToString(), (float)a[2].Number, (float)a[3].Number, Vector3.zero, false); return Nil; });
+        L.Def("emit", a => { if (OnMain) GwSound((int)a[0].Number, a[1].CastToString(), (float)a[2].Number, (float)a[3].Number, Vector3.zero, false, a[5].Type == DataType.Number ? (int)a[5].Number : 0); return Nil; });
         L.Def("emit_at", a => { if (OnMain) GwSound(-1, a[0].CastToString(), (float)a[4].Number, (float)a[5].Number, FromSrc(a[1].Number, a[2].Number, a[3].Number), true); return Nil; });
         L.Def("loop", a => { if (OnMain) GwLoop((int)a[0].Number, a[1].CastToString(), (float)a[2].Number, (float)a[3].Number, a[4].CastToBool()); return Nil; });
-        L.Def("stopsound", a => { if (OnMain) GwLoop((int)a[0].Number, a[1].CastToString(), 0f, 1f, false); return Nil; });
+        L.Def("shot_every", a => { gwShotEvery = Mathf.Clamp((float)a[0].Number, 0.02f, 2f); return Nil; });
+        L.Def("stopsound", a => { if (OnMain) { GwLoopStopped((int)a[0].Number, a[1].CastToString()); GwLoop((int)a[0].Number, a[1].CastToString(), 0f, 1f, false); GwQuiet((int)a[0].Number, a[1].CastToString(), -1); } return Nil; });
+        L.Def("has_sound", a => DynValue.NewBoolean(GwHasSound(a[0].CastToString())));
         // the screen
         L.Def("scrw", a => N(gwScrW));
         L.Def("scrh", a => N(gwScrH));
@@ -1201,6 +1206,7 @@ public partial class Game
         gwOwner.Remove(id);
         if (e.Go != null && OnMain) Destroy(e.Go);
         GwLoop(id, null, 0f, 1f, false);
+        GwQuiet(id, null, -1, true); // (what it had going round and round; a shot's tail rings out)
     }
 
     // without physics: along its velocity (a rocket that flies itself); a parent's child with it
@@ -1310,6 +1316,7 @@ public partial class Game
         var ray = new Ray(src, dir);
         var gun = kGuns[weapon % kGuns.Length];
         int shooter = a[0].Type == DataType.Number ? (int)a[0].Number : 0;
+        if (shooter == gwPlayer) { gwShotFrame = Time.frameCount; gwTailDone = null; }
         bool ownImpact = a[15].Type == DataType.Number && a[15].Number != 0, luaTracer = a[16].Type == DataType.Number && a[16].Number != 0;
         if ((tracer != 0 || luaTracer) && shooter == gwPlayer && fxMuzzleFrame != Time.frameCount) GwMuzzleFlash(); // (its tracer from the muzzle)
         if (luaTracer) tracer = 0; // (the addon's effect draws it)
@@ -1320,14 +1327,16 @@ public partial class Game
         if (wall && hit.collider.GetComponentInParent<Mannequin>() != null) wall = false; // (a man's own colliders: Pick's)
         if (man != null && (!wall || manAt <= hit.distance))
         {
-            if (tracer != 0 || luaTracer || dmg >= gun.Damage * 0.5f)
+            // (the bullet's camera flies it to him: it strikes when it gets there)
+            bool held = shooter == gwPlayer && !man.Rising && GwKcTake(man, ray, gun, dmg, a[17].Type == DataType.Number ? (int)a[17].Number : 1, dist, luaTracer);
+            if (!held && (tracer != 0 || luaTracer || dmg >= gun.Damage * 0.5f))
             {
                 int flashed = fxMuzzleFrame;
                 if (tracer == 0) fxMuzzleFrame = -1;
                 Missed(ray, man, gun);
                 fxMuzzleFrame = flashed;
             }
-            if (!man.Rising)
+            if (!held && !man.Rising)
             {
                 Attacked(man);
                 if (man.Killed) nm.ShootAlong(man.Body.transform, ray.origin, ray.direction, 20f, "POWERFUL_WEAPON", 0f);
@@ -1336,7 +1345,7 @@ public partial class Game
             Vector3 ps = ToSrc(point), n = DirToSrc(-dir);
             return DynValue.NewTuple(DynValue.True, DynValue.NewNumber(ps.x), DynValue.NewNumber(ps.y), DynValue.NewNumber(ps.z),
                 DynValue.NewNumber(n.x), DynValue.NewNumber(n.y), DynValue.NewNumber(n.z), DynValue.NewNumber(GwManId(man)),
-                DynValue.NewNumber(manAt / Mathf.Max(dist, 0.01f)), DynValue.NewNumber(70 /* MAT_FLESH */), DynValue.False, DynValue.False, DynValue.NewNumber(2));
+                DynValue.NewNumber(manAt / Mathf.Max(dist, 0.01f)), DynValue.NewNumber(70 /* MAT_FLESH */), DynValue.False, DynValue.False, DynValue.NewNumber(2), DynValue.NewBoolean(held));
         }
         if (!ownImpact)
         {
@@ -1509,8 +1518,6 @@ public partial class Game
 
     // ------------------------------------------------------------------ sounds
     readonly Dictionary<string, AudioClip> gwClips = new Dictionary<string, AudioClip>(StringComparer.OrdinalIgnoreCase);
-    AudioSource[] gwVoices;
-    int gwVoice;
     AudioClip GwClip(string path)
     {
         if (string.IsNullOrEmpty(path) || gw == null) return null;
@@ -1546,8 +1553,9 @@ public partial class Game
         gwClips[path] = clip;
         return clip;
     }
-    // a sound's samples and its loop (a .wav's smpl chunk: Source plays it from the start, then loops that part)
-    sealed class GwPcmData { public float[] Data; public int Ch, Rate, LoopStart, LoopEnd; }
+    // a sound's samples and its loop (a .wav's smpl or cue chunk: Source plays it from the start, then loops from there
+    // till it's told to stop, however it was started)
+    sealed class GwPcmData { public float[] Data; public int Ch, Rate, LoopStart, LoopEnd; public bool Loops => LoopStart >= 0; }
     readonly Dictionary<string, GwPcmData> gwPcm = new Dictionary<string, GwPcmData>(StringComparer.OrdinalIgnoreCase);
     static void GwWavLoop(string file, ref int start, ref int end)
     {
@@ -1563,9 +1571,10 @@ public partial class Game
                 if (b[i] == 's' && b[i + 1] == 'm' && b[i + 2] == 'p' && b[i + 3] == 'l' && size >= 36 + 24 && i + 8 + 60 <= b.Length)
                 {
                     int loops = BitConverter.ToInt32(b, i + 8 + 28);
-                    if (loops > 0) { start = BitConverter.ToInt32(b, i + 8 + 36 + 8); end = BitConverter.ToInt32(b, i + 8 + 36 + 12); }
-                    return;
+                    if (loops > 0) { start = Mathf.Max(0, BitConverter.ToInt32(b, i + 8 + 36 + 8)); end = BitConverter.ToInt32(b, i + 8 + 36 + 12); return; }
                 }
+                else if (b[i] == 'c' && b[i + 1] == 'u' && b[i + 2] == 'e' && b[i + 3] == ' ' && size >= 28 && start < 0 && i + 8 + 28 <= b.Length && BitConverter.ToInt32(b, i + 8) > 0)
+                    start = Mathf.Max(0, BitConverter.ToInt32(b, i + 8 + 4 + 20)); // (its first cue's sample, to the end)
                 i += 8 + size + (size & 1);
             }
         }
@@ -1593,35 +1602,176 @@ public partial class Game
             }
         });
     }
-    AudioSource GwVoice()
+    // a voice at work: whose sound, on which channel, which file (StopSound and the next sound on its channel find it)
+    sealed class GwSaid { public AudioSource S; public int Ent = -1, Chan; public string Path = ""; public float Pitch = 1f, Vol, Born, Dying = -1f; public bool Loop, Gun, Shut; public float Since; public AudioClip Own; }
+    GwSaid[] gwVoiced;
+    GwSaid GwVoice()
     {
-        if (gwVoices == null)
+        if (gwVoiced == null)
         {
             var root = new GameObject("GMod sounds");
-            gwVoices = new AudioSource[OnQuest ? 12 : 20];
-            for (int i = 0; i < gwVoices.Length; i++)
+            gwVoiced = new GwSaid[OnQuest ? 16 : 28];
+            for (int i = 0; i < gwVoiced.Length; i++)
             {
                 var s = root.AddComponent<AudioSource>();
                 s.playOnAwake = false;
-                gwVoices[i] = s;
+                gwVoiced[i] = new GwSaid { S = s };
             }
         }
-        var v = gwVoices[gwVoice];
-        gwVoice = (gwVoice + 1) % gwVoices.Length;
-        return v;
+        // one that's done, else the oldest that isn't a loop
+        GwSaid old = null;
+        foreach (var v in gwVoiced)
+        {
+            if (!v.S.isPlaying && !v.Shut && (!gwHushed || !v.Loop)) { old = v; break; }
+            if (old == null || (old.Loop && !v.Loop) || (old.Loop == v.Loop && v.Born < old.Born)) old = v;
+        }
+        GwSaidEnd(old);
+        return old;
     }
-    void GwSound(int ent, string path, float vol, float pitch, Vector3 at, bool hasAt)
+    static void GwSaidEnd(GwSaid v)
     {
+        v.S.Stop();
+        v.S.clip = null;
+        v.S.loop = false;
+        if (v.Own != null) Destroy(v.Own);
+        v.Own = null;
+        v.Ent = -1; v.Path = ""; v.Loop = v.Gun = v.Shut = false; v.Dying = -1f;
+    }
+    // an entity's sounds stopped (a few milliseconds' fade: no click): by file, by channel (>= 0), only its loops, or all
+    void GwQuiet(int ent, string path, int chan, bool loops = false)
+    {
+        if (gwVoiced == null) return;
+        foreach (var v in gwVoiced)
+            if (v.Ent == ent && v.Dying < 0f && (path == null || string.Equals(v.Path, path, StringComparison.OrdinalIgnoreCase)) && (chan < 0 || v.Chan == chan) && (!loops || v.Loop)) v.Dying = 0f;
+    }
+    bool gwHushed; // (the game paused: its loops wait)
+    void GwVoicesUpdate(float dt)
+    {
+        bool hush = paused || Time.timeScale <= 0f;
+        if (hush != gwHushed)
+        {
+            gwHushed = hush;
+            foreach (var s in gwLoops.Values) if (s != null) { if (hush) s.Pause(); else s.UnPause(); }
+            if (gwVoiced != null) foreach (var v in gwVoiced) if (v.Loop) { if (hush) v.S.Pause(); else v.S.UnPause(); }
+        }
+        if (gwVoiced == null || hush) return;
+        foreach (var v in gwVoiced)
+        {
+            if (v.Ent == -1) continue;
+            if (v.Dying >= 0f)
+            {
+                v.Dying += dt;
+                float k = 1f - v.Dying / 0.035f;
+                if (k <= 0f) { GwSaidEnd(v); continue; }
+                v.S.volume = v.Vol * k;
+            }
+            else if (!v.S.isPlaying && !v.Shut) { GwSaidEnd(v); continue; }
+            if (!v.Loop) continue;
+            v.S.pitch = v.Pitch * GwSlowPitch(true);
+            GwGunLoop(v, dt);
+        }
+    }
+    // An automatic's fire as one looping sound (EmitSound a "..._loop" as it starts, StopSound and its tail once it's let
+    // go): the loop has a shot every so often whatever is fired, the script stops it a moment late, and the tail starts
+    // with a shot of its own, so one tap was a little burst. Here it's as many shots as were fired: with the trigger up,
+    // it's cut just before its next shot, and the tail goes on from after its own.
+    float gwShotEvery = 0.1f;   // s between its shots (what the Lua set its next fire to)
+    int gwShotFrame = -9;       // the hero's last bullet
+    string gwTailDone;          // the tail played already: the script's own call for it is let pass
+    GwSaid gwEndVoice;          // the weapon's last sound that wasn't a loop, and when
+    int gwEndFrame = -9;
+    readonly Dictionary<string, string> gwTails = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // a loop's tail
+    void GwGunLoop(GwSaid v, float dt)
+    {
+        if (v.Ent != gwWeaponEnt || v.Dying >= 0f) return;
+        if (Time.frameCount == gwShotFrame) { v.Gun = true; v.Since = 0f; if (v.Shut) { v.Shut = false; v.S.UnPause(); } return; }
+        if (!v.Gun || v.Shut) return;
+        v.Since += dt * v.S.pitch;
+        if ((gwKeysNow & 1) != 0 || v.Since < gwShotEvery - 0.014f) return;
+        v.Shut = true;
+        v.S.Pause();
+        if (gwTails.TryGetValue(v.Path, out string tail)) { gwTailDone = null; GwSound(v.Ent, tail, v.Vol / Mathf.Max(volume, 0.01f), 100f, Vector3.zero, false, 6, true); gwTailDone = tail; }
+    }
+    // where a tail starts when its loop has been playing: after the shot it begins with
+    float GwTailFrom(string path)
+    {
+        if (!gwPcm.TryGetValue(path, out var d)) return 0f;
+        int n = Mathf.Min((int)(0.025f * d.Rate), d.Data.Length / d.Ch / 4) * d.Ch, at = (int)(gwShotEvery * d.Rate) * d.Ch;
+        if (n <= 0 || at + n * 2 >= d.Data.Length) return 0f;
+        float a = 0f, b = 0f;
+        for (int i = 0; i < n; i++) { a += Mathf.Abs(d.Data[i]); b += Mathf.Abs(d.Data[at + i]); }
+        return a > b * 0.85f ? gwShotEvery : 0f;
+    }
+    // the script stops the loop: its tail is what the weapon has just played (or plays in a moment)
+    void GwLoopStopped(int ent, string path)
+    {
+        if (ent != gwWeaponEnt || gwVoiced == null) return;
+        foreach (var v in gwVoiced)
+            if (v.Ent == ent && v.Loop && v.Gun && v.Dying < 0f && string.Equals(v.Path, path, StringComparison.OrdinalIgnoreCase))
+            {
+                gwLoopOff = path; gwLoopOffFrame = Time.frameCount;
+                if (gwEndFrame == Time.frameCount && gwEndVoice != null && !gwEndVoice.Loop && gwEndVoice.Ent == ent) { gwTails[path] = gwEndVoice.Path; gwEndVoice.S.time = GwTailFrom(gwEndVoice.Path); }
+                return;
+            }
+    }
+    string gwLoopOff;
+    int gwLoopOffFrame = -9;
+
+    // in slow motion a sound's lower; a loop (an automatic's fire) goes as slow as its shots do
+    float GwSlowPitch(bool loop) { float k = SoundSpeed; return k >= 0.99f ? 1f : loop ? Mathf.Clamp(k, 0.3f, 1f) : Mathf.Lerp(0.55f, 1f, k); }
+    bool GwHasSound(string path)
+    {
+        if (string.IsNullOrEmpty(path) || gw == null) return false;
+        return gw.Find("sound/" + path.Replace('\\', '/').TrimStart('/')) != null;
+    }
+    // Source's channels: a new sound on an entity's weapon, voice, item or body channel takes the place of the one
+    // there; on CHAN_AUTO (0) and CHAN_STATIC (6) they're side by side
+    void GwSound(int ent, string path, float vol, float pitch, Vector3 at, bool hasAt, int chan = 0, bool tail = false)
+    {
+        if (!hasAt && !tail && ent == gwWeaponEnt && gwTailDone != null && string.Equals(path, gwTailDone, StringComparison.OrdinalIgnoreCase)) { gwTailDone = null; return; }
+        if (chan >= 1 && chan <= 5 && !hasAt) GwQuiet(ent, null, chan);
         var clip = GwClip(path);
-        if (clip == null || volume <= 0f) return;
+        if (volume <= 0f) return;
+        if (clip == null) { GwOwnSound(path); return; }
         Vector3 p = hasAt ? at : GwPos(ent);
-        bool mine = ent == gwWeaponEnt || ent == gwPlayer || ent == gwVmEnt;
+        bool mine = !hasAt && (ent == gwWeaponEnt || ent == gwPlayer || ent == gwVmEnt || ent == 0);
         float far = mine ? 0f : Vector3.Distance(Ear, p);
-        float v = volume * Mathf.Clamp01(vol <= 0f ? 1f : vol) / (1f + far * 0.06f);
+        float v = Mathf.Clamp01(volume * Mathf.Clamp01(vol <= 0f ? 1f : vol) / (1f + far * 0.06f));
         if (v < 0.01f) return;
+        bool loop = !hasAt && gwPcm.TryGetValue(path, out var d) && d.Loops;
+        if (loop) GwQuiet(ent, path, -1); // (started again)
         var s = GwVoice();
-        s.pitch = Mathf.Clamp((pitch > 0f ? pitch : 100f) / 100f, 0.3f, 3f) * (SoundSpeed < 0.99f ? Mathf.Lerp(0.55f, 1f, SoundSpeed) : 1f);
-        s.PlayOneShot(clip, Mathf.Clamp01(v));
+        if (loop)
+        {
+            var round = GwLoopClip(path);
+            if (round != clip) s.Own = round;
+            clip = round;
+        }
+        s.Ent = hasAt ? -2 : ent; s.Path = path; s.Chan = chan; s.Loop = loop; s.Born = Time.unscaledTime; s.Vol = v; s.Dying = -1f;
+        s.Pitch = Mathf.Clamp((pitch > 0f ? pitch : 100f) / 100f, 0.3f, 3f);
+        s.S.clip = clip;
+        s.S.loop = loop;
+        s.S.volume = v;
+        s.S.pitch = s.Pitch * GwSlowPitch(loop);
+        s.S.Play();
+        if (hasAt || ent != gwWeaponEnt || loop) return;
+        if (tail) { s.S.time = GwTailFrom(path); return; }
+        gwEndVoice = s; gwEndFrame = Time.frameCount;
+        if (gwLoopOffFrame == Time.frameCount) { gwTails[gwLoopOff] = path; s.S.time = GwTailFrom(path); }
+    }
+    // a shot whose sound isn't in the addon (Garry's Mod's or HL2's own: "Weapon_AR2.Single"): one of the game's like it
+    int gwOwnSoundFrame = -1;
+    void GwOwnSound(string path)
+    {
+        string n = (path ?? "").ToLowerInvariant();
+        if (!n.StartsWith("weapon") || gwOwnSoundFrame == Time.frameCount) return;
+        bool Has(params string[] w) { foreach (string x in w) if (n.Contains(x)) return true; return false; }
+        if (Has("empty", "dryfire", "clipempty")) { Play(Sfx.Clunk, Ear, 0.35f); return; }
+        if (!Has("single", "fire", "shoot", "shot1", "burst", "double") || Has("reload", "loop", "draw", "bolt", "clip", "slide", "special", "end")) return;
+        gwOwnSoundFrame = Time.frameCount;
+        string of = Has("357", "deagle", "revolver") ? "deagle" : Has("shotgun", "m3", "xm1014") ? "shotgun" : Has("awp", "scout", "sniper", "crossbow", "sg550", "g3sg1") ? "sniper"
+            : Has("ar2", "ak47", "m4a1", "famas", "galil", "aug", "sg552", "m249") ? "ak47" : Has("smg", "mp5", "mac10", "tmp", "ump", "p90") ? "smg" : Has("pistol", "glock", "usp", "p228", "elite", "fiveseven") ? "pistol" : kGuns[weapon % kGuns.Length].Name;
+        foreach (var g in kGuns) if (g.Swep == null && g.Name == of) { PlayGunOf(g, Ear); return; }
     }
     // CreateSound: a loop of its own per entity and file
     readonly Dictionary<string, AudioSource> gwLoops = new Dictionary<string, AudioSource>();
@@ -1648,20 +1798,26 @@ public partial class Game
             s = new GameObject("GMod loop " + path).AddComponent<AudioSource>();
             s.clip = clip;
             s.loop = true;
+            gwLoopPitch[s] = 1f;
             s.spatialBlend = ent == gwWeaponEnt || ent == gwPlayer || ent == gwVmEnt ? 0f : 1f;
             gwLoops[key] = s;
         }
         s.volume = Mathf.Clamp01(vol) * volume;
-        s.pitch = Mathf.Clamp(pitch, 0.3f, 3f);
+        gwLoopPitch[s] = Mathf.Clamp(pitch, 0.3f, 3f);
+        s.pitch = gwLoopPitch[s] * GwSlowPitch(true);
         if (!s.isPlaying) s.Play();
     }
+    readonly Dictionary<AudioSource, float> gwLoopPitch = new Dictionary<AudioSource, float>();
     void GwLoopsUpdate()
     {
+        GwVoicesUpdate(Time.unscaledDeltaTime);
+        if (gwLoopPitch.Count > gwLoops.Count) { gwLoopPitch.Clear(); foreach (var s in gwLoops.Values) if (s != null) gwLoopPitch[s] = s.pitch / GwSlowPitch(true); }
         foreach (var kv in gwLoops)
         {
             if (kv.Value == null) continue;
             int bar = kv.Key.IndexOf('|');
             if (bar > 0 && int.TryParse(kv.Key.Substring(0, bar), out int id)) kv.Value.transform.position = GwPos(id);
+            if (gwLoopPitch.TryGetValue(kv.Value, out float of)) kv.Value.pitch = of * GwSlowPitch(true);
         }
         // the props' models read since
         lock (gwModelsDone)
@@ -1679,8 +1835,14 @@ public partial class Game
         gwEnts.Clear();
         foreach (var s in gwLoops.Values) if (s != null) Destroy(s.gameObject);
         gwLoops.Clear();
+        gwLoopPitch.Clear();
+        if (gwVoiced != null) foreach (var v in gwVoiced) GwSaidEnd(v);
         gwParts.Clear();
         gwTrails.Clear();
         gwManIds.Clear();
+        gwHeld.Clear();
+        gwLooked.Clear();
+        kcEnt = -1;
+        gw?.Call("__gmod_kc_drop");
     }
 }
