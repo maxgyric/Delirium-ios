@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using MoonSharp.Interpreter.DataStructs;
 
@@ -9,15 +9,21 @@ namespace MoonSharp.Interpreter
 	/// </summary>
 	public class Table : RefIdObject, IScriptPrivateResource
 	{
-		readonly LinkedList<TablePair> m_Values;
-		readonly LinkedListIndex<DynValue, TablePair> m_ValueMap;
-		readonly LinkedListIndex<string, TablePair> m_StringMap;
-		readonly LinkedListIndex<int, TablePair> m_ArrayMap;
+		// Changed for Garry's Mod's addons (README.txt): the pairs were a linked list with three dictionaries over it (a
+		// node, a pair and two boxes a field: slow, and a kilobyte for a small table). Now: 1..n in an array, the rest in
+		// one open hash in the order it came (what pairs() goes by); a field set to nil keeps its place till the next
+		// growth, so a loop may clear what it's going over.
+		struct Slot { public int Hash, Next; public DynValue Key, Value; }
+		static readonly DynValue[] s_NoValues = new DynValue[0];
+		DynValue[] m_Arr = s_NoValues; // keys 1..m_ArrN
+		int m_ArrN;
+		Slot[] m_Slots;
+		int[] m_Buckets;               // (a slot's number + 1)
+		int m_SlotN, m_IntSlots;
 		readonly Script m_Owner;
 
 		int m_InitArray = 0;
 		int m_CachedLength = -1;
-		bool m_ContainsNilEntries = false;
 
 		/// <summary>
 		/// Initializes a new instance of the <see cref="Table"/> class.
@@ -25,11 +31,110 @@ namespace MoonSharp.Interpreter
 		/// <param name="owner">The owner script.</param>
 		public Table(Script owner)
 		{
-			m_Values = new LinkedList<TablePair>();
-			m_StringMap = new LinkedListIndex<string, TablePair>(m_Values);
-			m_ArrayMap = new LinkedListIndex<int, TablePair>(m_Values);
-			m_ValueMap = new LinkedListIndex<DynValue, TablePair>(m_Values);
 			m_Owner = owner;
+		}
+
+		static bool Dead(DynValue v) { return v == null || v.IsNil(); }
+		static int HashOf(string s) { return ((int)DataType.String << 27) ^ s.GetHashCode(); } // (as DynValue.GetHashCode's: a constant's is worked out once)
+
+		int FindString(string s, int hash)
+		{
+			if (m_Buckets == null) return -1;
+			var slots = m_Slots;
+			for (int i = m_Buckets[hash & (m_Buckets.Length - 1)] - 1; i >= 0; i = slots[i].Next)
+				if (slots[i].Hash == hash)
+				{
+					var k = slots[i].Key;
+					if (k.Type == DataType.String) { string t = k.String; if ((object)t == (object)s || t == s) return i; }
+				}
+			return -1;
+		}
+		int FindKey(DynValue key)
+		{
+			if (m_Buckets == null) return -1;
+			int hash = key.GetHashCode();
+			if (key.Type == DataType.String) return FindString(key.String, hash);
+			var slots = m_Slots;
+			for (int i = m_Buckets[hash & (m_Buckets.Length - 1)] - 1; i >= 0; i = slots[i].Next)
+				if (slots[i].Hash == hash && slots[i].Key.Equals(key)) return i;
+			return -1;
+		}
+
+		void Regrow()
+		{
+			// the dead left out; twice the room when it's still over half full
+			int live = 0;
+			for (int i = 0; i < m_SlotN; i++) if (!Dead(m_Slots[i].Value)) live++;
+			int size = 4;
+			while (size < live * 2 || size <= live) size *= 2;
+			var slots = new Slot[size];
+			var buckets = new int[size];
+			int n = 0;
+			m_IntSlots = 0;
+			for (int i = 0; i < m_SlotN; i++)
+			{
+				if (Dead(m_Slots[i].Value)) continue;
+				var q = m_Slots[i];
+				int b = q.Hash & (size - 1);
+				q.Next = buckets[b] - 1;
+				slots[n] = q;
+				buckets[b] = ++n;
+				if (q.Key.Type == DataType.Number) m_IntSlots++;
+			}
+			m_Slots = slots;
+			m_Buckets = buckets;
+			m_SlotN = n;
+		}
+
+		void AddSlot(DynValue key, DynValue value)
+		{
+			if (m_Buckets == null || m_SlotN >= m_Slots.Length) Regrow();
+			int hash = key.GetHashCode(), b = hash & (m_Buckets.Length - 1);
+			m_Slots[m_SlotN] = new Slot { Hash = hash, Next = m_Buckets[b] - 1, Key = key, Value = value };
+			m_Buckets[b] = ++m_SlotN;
+			if (key.Type == DataType.Number) m_IntSlots++;
+		}
+
+		void SetHash(int at, DynValue key, DynValue value)
+		{
+			if (at >= 0) { m_Slots[at].Value = value; return; }
+			if (value.IsNil()) return;
+			AddSlot(key.ReadOnly ? key : key.Clone(true), value);
+		}
+
+		void SetInt(int key, DynValue value)
+		{
+			if (key >= 1 && key <= m_ArrN)
+			{
+				m_Arr[key - 1] = value;
+				if (value.IsNil())
+				{
+					if (key == m_ArrN) while (m_ArrN > 0 && Dead(m_Arr[m_ArrN - 1])) m_Arr[--m_ArrN] = null;
+					if (m_CachedLength >= key) m_CachedLength = key - 1; else if (m_CachedLength < 0) m_CachedLength = -1;
+				}
+				else if (m_CachedLength == key - 1) m_CachedLength = -1;
+				return;
+			}
+			if (key == m_ArrN + 1 && !value.IsNil())
+			{
+				if (m_IntSlots > 0) { int was = FindKey(DynValue.NewNumber(key)); if (was >= 0) m_Slots[was].Value = DynValue.Nil; }
+				if (m_ArrN == m_Arr.Length) System.Array.Resize(ref m_Arr, m_ArrN < 4 ? 4 : m_ArrN * 2);
+				m_Arr[m_ArrN++] = value;
+				if (m_CachedLength == key - 1) m_CachedLength = m_IntSlots > 0 ? -1 : key;
+				// (what was waiting past the end joins)
+				while (m_IntSlots > 0)
+				{
+					int at = FindKey(DynValue.NewNumber(m_ArrN + 1));
+					if (at < 0 || Dead(m_Slots[at].Value)) break;
+					if (m_ArrN == m_Arr.Length) System.Array.Resize(ref m_Arr, m_ArrN * 2);
+					m_Arr[m_ArrN++] = m_Slots[at].Value;
+					m_Slots[at].Value = DynValue.Nil;
+				}
+				return;
+			}
+			var k = DynValue.NewNumber(key).AsReadOnly();
+			SetHash(m_IntSlots > 0 ? FindKey(k) : -1, k, value);
+			m_CachedLength = -1;
 		}
 
 		/// <summary>
@@ -59,11 +164,12 @@ namespace MoonSharp.Interpreter
 		/// </summary>
 		public void Clear()
 		{
-			m_Values.Clear();
-			m_StringMap.Clear();
-			m_ArrayMap.Clear();
-			m_ValueMap.Clear();
-            m_CachedLength = -1;
+			m_Arr = s_NoValues;
+			m_ArrN = 0;
+			m_Slots = null;
+			m_Buckets = null;
+			m_SlotN = m_IntSlots = 0;
+			m_CachedLength = -1;
 		}
 
 		/// <summary>
@@ -154,53 +260,10 @@ namespace MoonSharp.Interpreter
 		public void Append(DynValue value)
 		{
 			this.CheckScriptOwnership(value);
-			PerformTableSet(m_ArrayMap, Length + 1, DynValue.NewNumber(Length + 1), value, true, Length + 1);
+			SetInt(Length + 1, value);
 		}
 
 		#region Set
-
-		private void PerformTableSet<T>(LinkedListIndex<T, TablePair> listIndex, T key, DynValue keyDynValue, DynValue value, bool isNumber, int appendKey)
-		{
-			TablePair prev = listIndex.Set(key, new TablePair(keyDynValue, value));
-
-			// If this is an insert, we can invalidate all iterators and collect dead keys
-			if (m_ContainsNilEntries && value.IsNotNil() && (prev.Value == null || prev.Value.IsNil()))
-			{
-				CollectDeadKeys();
-			}
-			// If this value is nil (and we didn't collect), set that there are nil entries, and invalidate array len cache
-			else if (value.IsNil())
-			{
-				m_ContainsNilEntries = true;
-
-				if (isNumber)
-					m_CachedLength = -1;
-			}
-			else if (isNumber)
-			{
-				// If this is an array insert, we might have to invalidate the array length
-				if (prev.Value == null || prev.Value.IsNilOrNan())
-				{
-					// If this is an array append, let's check the next element before blindly invalidating
-					if (appendKey >= 0)
-					{
-						LinkedListNode<TablePair> next = m_ArrayMap.Find(appendKey + 1);
-						if (next == null || next.Value.Value == null || next.Value.Value.IsNil())
-						{
-							m_CachedLength += 1;
-						}
-						else
-						{
-							m_CachedLength = -1;
-						}
-					}
-					else
-					{
-						m_CachedLength = -1;
-					}
-				}
-			}
-		}
 
 		/// <summary>
 		/// Sets the value associated to the specified key.
@@ -213,7 +276,9 @@ namespace MoonSharp.Interpreter
 				throw ScriptRuntimeException.TableIndexIsNil();
 
 			this.CheckScriptOwnership(value);
-			PerformTableSet(m_StringMap, key, DynValue.NewString(key), value, false, -1);
+			int at = FindString(key, HashOf(key));
+			if (at >= 0) m_Slots[at].Value = value;
+			else if (!value.IsNil()) AddSlot(DynValue.NewString(key).AsReadOnly(), value);
 		}
 
 		/// <summary>
@@ -224,7 +289,7 @@ namespace MoonSharp.Interpreter
 		public void Set(int key, DynValue value)
 		{
 			this.CheckScriptOwnership(value);
-			PerformTableSet(m_ArrayMap, key, DynValue.NewNumber(key), value, true, -1);
+			SetInt(key, value);
 		}
 
 		/// <summary>
@@ -244,7 +309,8 @@ namespace MoonSharp.Interpreter
 
 			if (key.Type == DataType.String)
 			{
-				Set(key.String, value);
+				this.CheckScriptOwnership(value);
+				SetHash(FindString(key.String, key.GetHashCode()), key, value);
 				return;
 			}
 
@@ -262,7 +328,7 @@ namespace MoonSharp.Interpreter
 			this.CheckScriptOwnership(key);
 			this.CheckScriptOwnership(value);
 
-			PerformTableSet(m_ValueMap, key, key, value, false, -1);
+			SetHash(FindKey(key), key, value);
 		}
 
 		/// <summary>
@@ -360,11 +426,6 @@ namespace MoonSharp.Interpreter
 
 		#region RawGet
 
-		private static DynValue RawGetValue(LinkedListNode<TablePair> linkedListNode)
-		{
-			return (linkedListNode != null) ? linkedListNode.Value.Value : null;
-		}
-
 		/// <summary>
 		/// Gets the value associated with the specified key,
 		/// without bringing to Nil the non-existant values.
@@ -372,7 +433,8 @@ namespace MoonSharp.Interpreter
 		/// <param name="key">The key.</param>
 		public DynValue RawGet(string key)
 		{
-			return RawGetValue(m_StringMap.Find(key));
+			int at = m_Buckets == null ? -1 : FindString(key, HashOf(key));
+			return at >= 0 ? m_Slots[at].Value : null;
 		}
 
 		/// <summary>
@@ -382,7 +444,10 @@ namespace MoonSharp.Interpreter
 		/// <param name="key">The key.</param>
 		public DynValue RawGet(int key)
 		{
-			return RawGetValue(m_ArrayMap.Find(key));
+			if (key >= 1 && key <= m_ArrN) return m_Arr[key - 1];
+			if (m_IntSlots == 0) return null;
+			int at = FindKey(DynValue.NewNumber(key));
+			return at >= 0 ? m_Slots[at].Value : null;
 		}
 
 		/// <summary>
@@ -392,17 +457,18 @@ namespace MoonSharp.Interpreter
 		/// <param name="key">The key.</param>
 		public DynValue RawGet(DynValue key)
 		{
-			if (key.Type == DataType.String)
-				return RawGet(key.String);
-
 			if (key.Type == DataType.Number)
 			{
 				int idx = GetIntegralKey(key.Number);
 				if (idx > 0)
-					return RawGet(idx);
+				{
+					if (idx <= m_ArrN) return m_Arr[idx - 1];
+					if (m_IntSlots == 0) return null;
+				}
 			}
-
-			return RawGetValue(m_ValueMap.Find(key));
+			if (m_Buckets == null) return null;
+			int at = key.Type == DataType.String ? FindString(key.String, key.GetHashCode()) : FindKey(key);
+			return at >= 0 ? m_Slots[at].Value : null;
 		}
 
 		/// <summary>
@@ -444,18 +510,6 @@ namespace MoonSharp.Interpreter
 
 		#region Remove
 
-		private bool PerformTableRemove<T>(LinkedListIndex<T, TablePair> listIndex, T key, bool isNumber)
-		{
-			var removed = listIndex.Remove(key);
-
-			if (removed && isNumber)
-			{
-				m_CachedLength = -1;
-			}
-
-			return removed;
-		}
-
 		/// <summary>
 		/// Remove the value associated with the specified key from the table.
 		/// </summary>
@@ -463,7 +517,7 @@ namespace MoonSharp.Interpreter
 		/// <returns><c>true</c> if values was successfully removed; otherwise, <c>false</c>.</returns>
 		public bool Remove(string key)
 		{
-			return PerformTableRemove(m_StringMap, key, false);
+			return Remove(DynValue.NewString(key));
 		}
 
 		/// <summary>
@@ -473,7 +527,9 @@ namespace MoonSharp.Interpreter
 		/// <returns><c>true</c> if values was successfully removed; otherwise, <c>false</c>.</returns>
 		public bool Remove(int key)
 		{
-			return PerformTableRemove(m_ArrayMap, key, true);
+			bool had = !Dead(RawGet(key));
+			if (had) SetInt(key, DynValue.Nil);
+			return had;
 		}
 
 		/// <summary>
@@ -483,9 +539,6 @@ namespace MoonSharp.Interpreter
 		/// <returns><c>true</c> if values was successfully removed; otherwise, <c>false</c>.</returns>
 		public bool Remove(DynValue key)
 		{
-			if (key.Type == DataType.String)
-				return Remove(key.String);
-
 			if (key.Type == DataType.Number)
 			{
 				int idx = GetIntegralKey(key.Number);
@@ -493,7 +546,10 @@ namespace MoonSharp.Interpreter
 					return Remove(idx);
 			}
 
-			return PerformTableRemove(m_ValueMap, key, false);
+			int at = FindKey(key);
+			if (at < 0 || Dead(m_Slots[at].Value)) return false;
+			m_Slots[at].Value = DynValue.Nil;
+			return true;
 		}
 
 		/// <summary>
@@ -536,15 +592,7 @@ namespace MoonSharp.Interpreter
 		/// </summary>
 		public void CollectDeadKeys()
 		{
-			for (LinkedListNode<TablePair> node = m_Values.First; node != null; node = node.Next)
-			{
-				if (node.Value.Value.IsNil())
-				{
-					Remove(node.Value.Key);
-				}
-			}
-
-			m_ContainsNilEntries = false;
+			if (m_Buckets != null) Regrow();
 			m_CachedLength = -1;
 		}
 
@@ -554,54 +602,22 @@ namespace MoonSharp.Interpreter
 		/// </summary>
 		public TablePair? NextKey(DynValue v)
 		{
-			if (v.IsNil())
+			int slot = 0;
+			if (!v.IsNil())
 			{
-				LinkedListNode<TablePair> node = m_Values.First;
-
-				if (node == null)
-					return TablePair.Nil;
-				else
-				{
-					if (node.Value.Value.IsNil())
-						return NextKey(node.Value.Key);
-					else
-						return node.Value;
-				}
+				int idx = v.Type == DataType.Number ? GetIntegralKey(v.Number) : -1;
+				int at = idx > 0 && idx <= m_ArrN ? -1 : FindKey(v);
+				if (at >= 0) { slot = at + 1; idx = m_ArrN; }
+				else if (idx <= 0) return TablePair.Nil; // (a key that's gone: it was cleared and swept as the loop went; the loop ends)
+				for (int i = idx; i < m_ArrN; i++)
+					if (!Dead(m_Arr[i])) return new TablePair(DynValue.NewNumber(i + 1), m_Arr[i]);
 			}
-
-			if (v.Type == DataType.String)
-			{
-				return GetNextOf(m_StringMap.Find(v.String));
-			}
-
-			if (v.Type == DataType.Number)
-			{
-				int idx = GetIntegralKey(v.Number);
-
-				if (idx > 0)
-				{
-					return GetNextOf(m_ArrayMap.Find(idx));
-				}
-			}
-
-			return GetNextOf(m_ValueMap.Find(v));
-		}
-
-		private TablePair? GetNextOf(LinkedListNode<TablePair> linkedListNode)
-		{
-			while (true)
-			{
-				if (linkedListNode == null)
-					return null;
-
-				if (linkedListNode.Next == null)
-					return TablePair.Nil;
-
-				linkedListNode = linkedListNode.Next;
-
-				if (!linkedListNode.Value.Value.IsNil())
-					return linkedListNode.Value;
-			}
+			else
+				for (int i = 0; i < m_ArrN; i++)
+					if (!Dead(m_Arr[i])) return new TablePair(DynValue.NewNumber(i + 1), m_Arr[i]);
+			for (; slot < m_SlotN; slot++)
+				if (!Dead(m_Slots[slot].Value)) return new TablePair(m_Slots[slot].Key, m_Slots[slot].Value);
+			return TablePair.Nil;
 		}
 
 
@@ -614,10 +630,10 @@ namespace MoonSharp.Interpreter
 			{
 				if (m_CachedLength < 0)
 				{
-					m_CachedLength = 0;
-
-					for (int i = 1; m_ArrayMap.ContainsKey(i) && !m_ArrayMap.Find(i).Value.Value.IsNil(); i++)
-						m_CachedLength = i;
+					int n = 0;
+					while (n < m_ArrN && !Dead(m_Arr[n])) n++;
+					if (n == m_ArrN && m_IntSlots > 0) while (!Dead(RawGet(n + 1))) n++;
+					m_CachedLength = n;
 				}
 
 				return m_CachedLength;
@@ -657,7 +673,7 @@ namespace MoonSharp.Interpreter
 		{
 			get
 			{
-				return m_Values.Select(n => new TablePair(n.Key, n.Value));
+				return All();
 			}
 		}
 
@@ -669,7 +685,7 @@ namespace MoonSharp.Interpreter
 		{
 			get
 			{
-				return m_Values.Select(n => n.Key);
+				return All().Select(n => n.Key);
 			}
 		}
 
@@ -681,8 +697,14 @@ namespace MoonSharp.Interpreter
 		{
 			get
 			{
-				return m_Values.Select(n => n.Value);
+				return All().Select(n => n.Value);
 			}
+		}
+
+		IEnumerable<TablePair> All()
+		{
+			for (int i = 0; i < m_ArrN; i++) if (!Dead(m_Arr[i])) yield return new TablePair(DynValue.NewNumber(i + 1), m_Arr[i]);
+			for (int i = 0; i < m_SlotN; i++) if (!Dead(m_Slots[i].Value)) yield return new TablePair(m_Slots[i].Key, m_Slots[i].Value);
 		}
 	}
 }

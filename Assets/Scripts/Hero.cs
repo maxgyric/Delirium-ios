@@ -922,6 +922,7 @@ public partial class Game
     // GTA V's camera: behind him and a little over, eased (never snapped) to the aim's over-the-shoulder and back,
     // further out the faster he goes (a little wider at a sprint), swinging round behind him by itself while he
     // runs and you leave it alone, pulled in from walls at once and let out slowly.
+    Vector2 hFireLast;
     float hcDist = 3.4f, hcDistV, camSide = 0.2f, camSideV, camHigh = 1.4f, camHighV, camOut = -1f, camFov, camFovBase;
     Vector3 camPivotV;
     float hLookAt;
@@ -933,13 +934,13 @@ public partial class Game
         GunInHand();
         float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
         bool onFeet = heroMode == 0 && !hero.Rising;
-        bool aiming = heroAim && onFeet;
+        bool aiming = heroAim && onFeet && !GwArmed; // (a GMod weapon: no closer, no zoom: that's its own sights' to do)
         float sp = onFeet ? new Vector3(heroVel.x, 0f, heroVel.z).magnitude : 0f;
         hcDist = Mathf.SmoothDamp(hcDist, grPhase != 0 && onFeet ? 2.1f : aiming ? 1.75f : 3.3f + Mathf.InverseLerp(2f, 7f, sp) * 0.8f, ref hcDistV, aiming ? 0.12f : 0.4f, Mathf.Infinity, dt);
         camSide = Mathf.SmoothDamp(camSide, grPhase != 0 && onFeet ? 0.85f : aiming ? 0.55f : 0.2f, ref camSideV, 0.12f, Mathf.Infinity, dt);
         camHigh = Mathf.SmoothDamp(camHigh, grPhase != 0 && onFeet ? 1.85f : aiming ? 1.55f : 1.4f, ref camHighV, 0.15f, Mathf.Infinity, dt);
         // behind him by itself: on the move, a moment after you last turned it (not when he runs at you)
-        if (onFeet && !aiming && !riding && sp > 1f && Time.unscaledTime - hLookAt > 1.2f && !climbing)
+        if (onFeet && !aiming && !riding && !GwFirstPerson && sp > 1f && Time.unscaledTime - hLookAt > 1.2f && !climbing)
         {
             float d = Mathf.DeltaAngle(hCamYaw, heroYaw);
             if (Mathf.Abs(d) < 135f) hCamYaw += d * (1f - Mathf.Exp(-(0.5f + 1.5f * Mathf.InverseLerp(1f, 7f, sp)) * dt));
@@ -968,8 +969,8 @@ public partial class Game
         // a touch wider at a sprint, closer in when aiming
         if (camFovBase <= 0f) camFov = camFovBase = cam.fieldOfView;
         float fov = GmodFov(camFovBase + (onFeet && heroTier == 3 && sp > 5f ? 6f : 0f) - (aiming ? 6f : 0f)); // (a GMod weapon's sights, its scope)
-        camFov = Mathf.Lerp(camFov, fov, 1f - Mathf.Exp(-5f * dt));
-        cam.fieldOfView = camFov;
+        camFov = GwFirstPerson ? fov : Mathf.Lerp(camFov, fov, 1f - Mathf.Exp(-5f * dt)); // (a GMod weapon's zoom has its own time)
+        cam.fieldOfView = GwCalcFov(camFov);
     }
 
     // The stick steers the ragdoll: a lean the way you push it and a helping hand on his hips, to a walking pace.
@@ -1256,6 +1257,7 @@ public partial class Game
         if (!Has(hDragId)) hDragId = kNone;
         if (!Has(hFireId)) hFireId = kNone;
         if (!Has(gwAltId)) gwAltId = kNone;
+        GwFingers();
         if (!Has(hGrenId)) hGrenId = kNone;
         if (!Has(hJumpId)) hJumpId = kNone;
         if (!Has(hDownId)) hDownId = kNone;
@@ -1286,8 +1288,8 @@ public partial class Game
                     else if (heroMode == 0) heroAim = !heroAim;
                 }
                 else if (Vector2.Distance(f.Pos, BtnDrunk(w, h)) < kBtnR + 6f) { if (heroNoclip) hDownId = f.Id; else ToggleDrunk(); }
-                else if (heroMode == 0 && GwTap(f.Pos, f.Id, w, h)) { } // (a GMod weapon's Reload: GmodWeapons.cs)
-                else if ((heroAim || DiveArmed) && Vector2.Distance(f.Pos, BtnFire(w, h)) < kBtnR + 6f) hFireId = f.Id;
+                else if (heroMode == 0 && GwTap(f.Pos, f.Id, w, h)) { } // (a GMod weapon's Reload and keys: GmodWeapons.cs)
+                else if ((heroAim || DiveArmed || GwFires) && Vector2.Distance(f.Pos, BtnFire(w, h)) < kBtnR + 6f) hFireId = f.Id;
                 else if (Vector2.Distance(f.Pos, BtnSprint(w, h)) < kBtnR + 6f) hSprintId = f.Id;
                 else if (Vector2.Distance(f.Pos, PadL(w, h)) < kStickR + 45f) hStickId = f.Id;
                 else
@@ -1304,11 +1306,11 @@ public partial class Game
                 if (v.magnitude > 1f) v = v.normalized;
                 hStick = new Vector2(v.x, -v.y);
             }
-            else if (f.Id == hDragId || f.Id == hGrenId)
+            else if (f.Id == hDragId || f.Id == hGrenId || f.Id == hFireId && GwFires)
             {
-                // (the grenade's finger aims as it holds)
-                Vector2 d = f.Pos - (f.Id == hDragId ? hDragLast : hGrenLast);
-                if (f.Id == hDragId) hDragLast = f.Pos; else hGrenLast = f.Pos;
+                // (the grenade's finger aims as it holds; a GMod weapon's on Fire too)
+                Vector2 d = f.Began ? Vector2.zero : f.Pos - (f.Id == hDragId ? hDragLast : f.Id == hFireId ? hFireLast : hGrenLast);
+                if (f.Id == hDragId) hDragLast = f.Pos; else if (f.Id == hFireId) hFireLast = f.Pos; else hGrenLast = f.Pos;
                 hCamYaw += d.x * 0.28f;
                 hCamPitch += d.y * 0.22f;
                 if (d.sqrMagnitude > 0.5f) hLookAt = Time.unscaledTime;
@@ -1327,7 +1329,7 @@ public partial class Game
         bool sprintWas = heroSprint;
         heroSprint = hSprintId != kNone || Input.GetKey(KeyCode.LeftShift);
         if (heroSprint && !sprintWas) sprintPower = Mathf.Min(sprintPower + 0.4f, 1.2f); // a tap
-        hCamPitch = Mathf.Clamp(hCamPitch, -40f, 65f);
+        hCamPitch = GwFirstPerson ? Mathf.Clamp(hCamPitch, -88f, 88f) : Mathf.Clamp(hCamPitch, -40f, 65f);
         if (heroMode != 0) heroAim = false;
     }
 
@@ -1366,7 +1368,6 @@ public partial class Game
         }
         BikeGui(w, h);
         bool fists = kGuns[weapon % kGuns.Length].Fists;
-        if (kGuns[weapon % kGuns.Length].Swep != null && heroThrow == 0) GwHudDraw(); // (a GMod weapon's own HUD, its scope: under the buttons)
         var ring = new Color(1f, 1f, 1f, 0.16f);
         var knob = new Color(1f, 1f, 1f, 0.45f);
         var lit = new Color(0.35f, 0.75f, 1f, 0.6f);
@@ -1383,10 +1384,11 @@ public partial class Game
         else Disc(BtnDrunk(w, h), kBtnR, heroDrunk ? lit : knob * new Color(1f, 1f, 1f, 0.6f), "Drunk");
         // Dive (the dive addon's, when you have it: HeroDive.cs), small, above Drunk
         if ((GtaAnim.DiveOk || GtaAnim.Mp3Ready) && (heroMode == 0 || diveDoll)) Disc(BtnDive(w, h), kDiveR, heroDiving || diveDoll ? lit : knob * new Color(1f, 1f, 1f, 0.5f), heroDiving && diveLandT >= 0f || diveDoll || mp3Dive && mp3Phase == 1 ? "Get up" : "Dive");
-        if (heroAim || DiveArmed)
+        if (heroAim || DiveArmed || GwFires)
         {
-            Disc(BtnFire(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, 0.6f), "Fire");
-            if (!(swepGui && gwOwnCrosshair)) Disc(new Vector2(w * 0.5f, h * 0.5f), 4f, new Color(1f, 1f, 1f, 0.9f)); // where the shot goes (a GMod weapon may draw its own)
+            Disc(BtnFire(w, h), kBtnR, new Color(1f, 0.45f, 0.35f, swepGui && hFireId != kNone ? 0.85f : 0.6f), "Fire");
+            if (swepGui) Disc(new Vector2(w * 0.5f, h * 0.5f), 4f, new Color(0f, 0f, 0f, 0.35f)); // (a GMod weapon: always a white dot, a dark rim round it to show on snow)
+            Disc(new Vector2(w * 0.5f, h * 0.5f), swepGui ? 2.6f : 4f, new Color(1f, 1f, 1f, 0.95f)); // where the shot goes
         }
         GrenGui(w, h);
         if (swepGui) GmodWeaponsGui(w, h); // (its clip, Reload: GmodWeapons.cs)

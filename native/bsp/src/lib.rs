@@ -8,12 +8,13 @@
 pub mod bsp;
 pub mod content;
 pub mod gma;
+pub mod packs;
 pub mod player;
 pub mod sky;
 pub mod studio;
 pub mod vpk;
 pub mod vtf;
-pub mod viewanim;
+pub mod vmodel;
 pub mod weapon;
 
 use bsp::{Map, V3};
@@ -748,20 +749,91 @@ pub unsafe extern "C" fn dvtf_rgba(out: *mut u8, cap: i32) -> i32 {
     n as i32
 }
 
-/// A view model's arms in its sequence `seq` at `t` seconds (looped when `looped`): for each of ValveBiped's
-/// L_Clavicle, L_UpperArm, L_Forearm, L_Hand, R_Clavicle, R_UpperArm, R_Forearm, R_Hand (and the model's root
-/// last), its place and rotation in the model's space (x y z, quaternion x y z w: Source's, inches), NaN when it
-/// has no such bone. 9 bones x 7 numbers into `out`; the sequence's length in seconds back, or -1 (dbsp_error).
+/// Every addon there is (paths, a line each): their files are found wherever a model or a texture is asked for.
+/// How many opened.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dvm_pose(spec: *const c_char, roots: *const c_char, seq: *const c_char, t: f32, looped: i32, out: *mut f32) -> f32 {
-    let (Some(s), Some(q)) = (c_text(spec), c_text(seq)) else { return -1.0 };
-    let r = c_roots(roots);
-    match std::panic::catch_unwind(|| viewanim::pose(&s, &r, &q, t, looped != 0)) {
-        Ok(Ok((len, v))) => {
-            if !out.is_null() { unsafe { std::ptr::copy_nonoverlapping(v.as_ptr(), out, v.len()); } }
-            len
+pub unsafe extern "C" fn dpack_set(paths: *const c_char) -> i32 {
+    let t = c_text(paths).unwrap_or_default();
+    let l: Vec<&str> = t.split('\n').filter(|s| !s.is_empty()).collect();
+    vmodel::forget();
+    std::panic::catch_unwind(|| packs::set(&l) as i32).unwrap_or(-1)
+}
+
+/// A file of the addons ("materials/x.vmt"), or one on the disk, kept till dvtf_rgba takes its bytes: how many, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dpack_read(path: *const c_char) -> i32 {
+    let Some(p) = c_text(path) else { return -1 };
+    match packs::read(&p) { Some(b) => { let n = b.len() as i32; *RGBA.lock().unwrap() = b; n } None => -1 }
+}
+
+/// What a texture says of itself: `info` [width, height, frames, flags, 1 if it has alpha]; 0, or -1 when it isn't there.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dvtf_info(path: *const c_char, info: *mut i32) -> i32 {
+    let Some(p) = c_text(path) else { return -1 };
+    let Some(b) = packs::head(&p, 96) else { return -1 };
+    let Ok(i) = vtf::info(&b) else { return -1 };
+    let f = u32::from_le_bytes(b[52..56].try_into().unwrap());
+    let alpha = matches!(f, 0 | 1 | 6 | 8 | 11 | 12 | 14 | 15 | 19 | 20 | 21 | 24 | 25);
+    if !info.is_null() { unsafe { for (k, v) in [i[0], i[1], i[2], i[3], alpha as i32].into_iter().enumerate() { *info.add(k) = v; } } }
+    0
+}
+
+/// A texture (.vtf of the addons, or on the disk): its `frame` decoded, its largest mip at most `max_side`, kept till
+/// dvtf_rgba takes it. Its bytes, `info` [width, height, frames, flags, its own width, its own height]; or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dvtf_frame(path: *const c_char, max_side: i32, frame: i32, info: *mut i32) -> i32 {
+    let Some(p) = c_text(path) else { return -1 };
+    let r = std::panic::catch_unwind(|| {
+        let b = packs::read(&p).ok_or(format!("{p}: not found"))?;
+        let i = vtf::info(&b)?;
+        vtf::decode_frame(&b, max_side.clamp(4, 4096) as usize, frame.max(0) as usize).map(|r| (i, r))
+    });
+    match r {
+        Ok(Ok((i, (w, h, px)))) => {
+            if !info.is_null() { unsafe { for (k, v) in [w as i32, h as i32, i[2], i[3], i[0], i[1]].into_iter().enumerate() { *info.add(k) = v; } } }
+            let n = px.len() as i32;
+            *RGBA.lock().unwrap() = px;
+            n
         }
-        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1.0 }
-        Err(_) => -1.0,
+        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1 }
+        Err(_) => -1,
+    }
+}
+
+/// A model that moves (a view model, hands, a world model): its number, or -1 (dbsp_error says why).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dvm_open(spec: *const c_char, roots: *const c_char) -> i32 {
+    let Some(s) = c_text(spec) else { return -1 };
+    let r = c_roots(roots);
+    match std::panic::catch_unwind(|| vmodel::open(&s, &r)) {
+        Ok(Ok(i)) => i as i32,
+        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1 }
+        Err(_) => { *ERR.lock().unwrap() = "the model reader failed (a bug: tell Claude which model)".into(); -1 }
+    }
+}
+
+/// Its block (vmodel.rs's write) into `out`: its whole length (call with a null `out` first).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dvm_blob(model: i32, out: *mut u8, cap: i32) -> i32 {
+    let Some(m) = vmodel::get(model.max(0) as usize) else { return -1 };
+    let b = m.blob();
+    if !out.is_null() { unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), out, b.len().min(cap.max(0) as usize)); } }
+    b.len() as i32
+}
+
+/// Its bones in its own space (Source's axes, inches; 3 rows of 4 numbers each) in sequence `seq` at `cycle` (0-1),
+/// the last sequence `from` (-1: none) at `from_cycle` still there by `fade`; `params`: its pose parameters, 0-1.
+/// 0, or -1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dvm_eval(model: i32, seq: i32, cycle: f32, from: i32, from_cycle: f32, fade: f32, params: *const f32, nparams: i32, out: *mut f32, cap: i32) -> i32 {
+    let Some(m) = vmodel::get(model.max(0) as usize) else { return -1 };
+    if out.is_null() { return -1; }
+    let ps: Vec<f32> = if params.is_null() { vec![] } else { unsafe { std::slice::from_raw_parts(params, nparams.clamp(0, 64) as usize) }.to_vec() };
+    let mut buf = vec![0f32; m.bones * 12];
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.eval(seq.max(0) as usize, cycle, (from >= 0).then_some((from as usize, from_cycle, fade)), &ps, &mut buf)));
+    match r {
+        Ok(Ok(())) => { unsafe { std::ptr::copy_nonoverlapping(buf.as_ptr(), out, buf.len().min(cap.max(0) as usize)); } 0 }
+        Ok(Err(e)) => { *ERR.lock().unwrap() = e; -1 }
+        Err(_) => -1,
     }
 }

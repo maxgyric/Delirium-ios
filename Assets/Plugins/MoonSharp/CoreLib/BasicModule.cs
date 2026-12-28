@@ -1,4 +1,4 @@
-﻿// Disable warnings about XML documentation
+// Disable warnings about XML documentation
 #pragma warning disable 1591
 
 using System;
@@ -22,9 +22,10 @@ namespace MoonSharp.Interpreter.CoreLib
 		[MoonSharpModuleMethod]
 		public static DynValue type(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
-			if (args.Count < 1) throw ScriptRuntimeException.BadArgumentValueExpected(0, "type");
+			if (args.Count < 1) return DynValue.NewString("nil"); // (a local given a function's no value: nil, as in Lua)
 
 			DynValue v = args[0];
+			if (v.Type == DataType.UserData && v.UserData.Descriptor is IGmodType) return DynValue.NewString(v.UserData.Descriptor.Name);
 			return DynValue.NewString(v.Type.ToLuaTypeString());
 		}
 
@@ -125,7 +126,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		[MoonSharpModuleMethod]
 		public static DynValue tostring(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
-			if (args.Count < 1) throw ScriptRuntimeException.BadArgumentValueExpected(0, "tostring");
+			if (args.Count < 1) return DynValue.NewString("nil");
 
 			DynValue v = args[0];
 			DynValue tail = executionContext.GetMetamethodTailCall(v, "__tostring", v);

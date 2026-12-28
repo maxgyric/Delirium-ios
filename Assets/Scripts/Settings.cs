@@ -69,7 +69,7 @@ public partial class Game
         if (cornerShade && post) cam.depthTextureMode |= DepthTextureMode.Depth;
         else cam.depthTextureMode &= ~DepthTextureMode.Depth;
         if (!post) FreeFinished();
-        if (renderScale > 0.99f && !post)
+        if (renderScale > 0.99f && !post && !GwDraws) // (a GMod weapon's drawing is put into the view's picture: GmodRender.cs)
         {
             cam.targetTexture = null;
             if (present != null) present.enabled = false;

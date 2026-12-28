@@ -1428,3 +1428,28 @@ files (default.xex, the three exported files, the archives) are picked by the la
   child), placed at his eyes as GMod draws a view model, and his upper arms and forearms turned along them, so his
   own hands move as the addon's do. Checked: the Desert Eagle's and MP5's fire and reload move both hands; a view
   model whose arms are unnamed bones (Bone04...: M9K's AK-47) keeps the aim pose.
+
+## GMod weapons, round 5: only the hands and the gun, Fire without Alt, addons drawn as Garry's Mod draws them (28 Dec 2026)
+User: in first person he saw the whole body, the arms didn't turn right; wants only hands as in GMod with the arm and
+finger animations, Fire without holding Alt (no zoom), a white dot always, and everything his mods do in GMod.
+- **View model** (GmodView.cs, native vmodel.rs / dvm_*): the addon's own animated gun, all of its bones, body groups,
+  skins, layers, transitions, attachments and events, skinned on the graphics card, in its own lens (ViewModelFOV, the
+  first tenth of the depth). Placed in Lua (gmod_view.lua.txt): Source's bob and sway, GetViewModelPosition,
+  CalcViewModelView, CalcView, TranslateFOV, ViewPunch as a spring. GmodViewArms.cs and dvm_pose are gone.
+- **Hands** (GmodHands.cs): the hero's own arms cut out of his skin once (triangles half on arm bones), each bone put on
+  its ValveBiped one: palm to palm, fingers found by the hand's child chains (names not needed), forearm twist spread.
+  The capsule mannequin gets a jointed pair made in code. His body is ShadowsOnly in first person.
+- A view model that isn't in the addon (HL2's c_shotgun): the game's gun in the same hands, posed by code; put
+  garrysmod_*.vpk / hl2_*.vpk in the GMod folder and the real one is used.
+- **Fire** needs no aiming with a GMod weapon, its finger also turns the view; a white dot always; no camera zoom of the
+  sandbox's; Reload is held as long as the finger is (Red Moon inspects, Shotgun Reality opens its wheel); a small button
+  for each KEY_ the addon's files name (Red Moon: G).
+- **Drawing** (GmodRender.cs, GmodMaterials.cs, gmod_draw.lua.txt): .vmt read as Source does (phong, rim, self-illum,
+  detail, refract, proxies and matproxy.Add), animated .vtf, render targets, stencil, blend/depth/colour overrides, cam.*,
+  mesh/IMesh, text, DrawColorModify and the rest, each hook in a command buffer at its moment; particles with the addon's
+  own sprites; the map's materials can be painted (world:GetMaterials). Models' files are read out of the .gma as needed.
+- Vector/Angle/VMatrix are C# (GmodMath.cs); MoonSharp's Table is an array + ordered hash; f()(x) works on tuples.
+- Tested in tools/gmod-test (the real C#, Lua and native code; stand-ins for Unity): all 30 of the user's weapons drawn,
+  fired, reloaded, aimed and sprinted with no Lua errors, pictures looked at. Not tried on a phone yet.
+- Need more addons: Yamato wants the TFA base, King Crimson wants BA2 (Bizarre Adventures 2). Shotgun Reality's worlds are
+  heavy Lua (10-20 ms a frame on this PC): cl_sr_quality defaults to 1 and the addon lowers it itself.

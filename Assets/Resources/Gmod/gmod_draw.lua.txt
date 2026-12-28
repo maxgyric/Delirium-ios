@@ -1,0 +1,500 @@
+-- Garry's Mod's drawing for addons: materials, textures, render targets, render, surface, draw, cam, mesh, the
+-- screen's effects, dynamic lights. What's drawn is kept in order by the sandbox (GmodRender.cs) and put where the
+-- camera draws the hook it was drawn in. Loaded after gmod.lua.txt.
+
+local H = __h
+local L = __lib
+local noop, own, stublib = L.noop, L.own, L.stublib
+local function rgba(c) if type(c) ~= "table" then return 255, 255, 255, 255 end return c.r or c[1] or 255, c.g or c[2] or 255, c.b or c[3] or 255, c.a or c[4] or 255 end
+local floor, max, min = math.floor, math.max, math.min
+
+-- ---------------------------------------------------------------------------------------------------- enums
+STENCIL_NEVER, STENCIL_LESS, STENCIL_EQUAL, STENCIL_LESSEQUAL, STENCIL_GREATER, STENCIL_NOTEQUAL, STENCIL_GREATEREQUAL, STENCIL_ALWAYS = 1, 2, 3, 4, 5, 6, 7, 8
+STENCIL_KEEP, STENCIL_ZERO, STENCIL_REPLACE, STENCIL_INCRSAT, STENCIL_DECRSAT, STENCIL_INVERT, STENCIL_INCR, STENCIL_DECR = 1, 2, 3, 4, 5, 6, 7, 8
+for _, n in ipairs({ "NEVER", "LESS", "EQUAL", "LESSEQUAL", "GREATER", "NOTEQUAL", "GREATEREQUAL", "ALWAYS" }) do _G["STENCILCOMPARISONFUNCTION_" .. n] = _G["STENCIL_" .. n] end
+for _, n in ipairs({ "KEEP", "ZERO", "REPLACE", "INCRSAT", "DECRSAT", "INVERT", "INCR", "DECR" }) do _G["STENCILOPERATION_" .. n] = _G["STENCIL_" .. n] end
+BLEND_ZERO, BLEND_ONE, BLEND_DST_COLOR, BLEND_ONE_MINUS_DST_COLOR, BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_DST_ALPHA, BLEND_ONE_MINUS_DST_ALPHA, BLEND_SRC_ALPHA_SATURATE, BLEND_SRC_COLOR, BLEND_ONE_MINUS_SRC_COLOR = 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+BLENDFUNC_ADD, BLENDFUNC_SUBTRACT, BLENDFUNC_REVERSE_SUBTRACT, BLENDFUNC_MIN, BLENDFUNC_MAX = 0, 1, 2, 3, 4
+MATERIAL_POINTS, MATERIAL_LINES, MATERIAL_TRIANGLES, MATERIAL_TRIANGLE_STRIP, MATERIAL_LINE_STRIP, MATERIAL_LINE_LOOP, MATERIAL_POLYGON, MATERIAL_QUADS = 0, 1, 2, 3, 4, 5, 6, 7
+MATERIAL_FOG_NONE, MATERIAL_FOG_LINEAR, MATERIAL_FOG_LINEAR_BELOW_FOG_Z = 0, 1, 2
+MATERIAL_RT_DEPTH_SHARED, MATERIAL_RT_DEPTH_SEPARATE, MATERIAL_RT_DEPTH_NONE, MATERIAL_RT_DEPTH_ONLY = 0, 1, 2, 3
+MATERIAL_LIGHT_DISABLE, MATERIAL_LIGHT_POINT, MATERIAL_LIGHT_DIRECTIONAL, MATERIAL_LIGHT_SPOT = 0, 1, 2, 3
+RT_SIZE_NO_CHANGE, RT_SIZE_DEFAULT, RT_SIZE_PICMIP, RT_SIZE_HDR, RT_SIZE_FULL_FRAME_BUFFER, RT_SIZE_OFFSCREEN, RT_SIZE_FULL_FRAME_BUFFER_ROUNDED_UP, RT_SIZE_REPLAY_SCREENSHOT, RT_SIZE_LITERAL, RT_SIZE_LITERAL_PICMIP = 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+RENDERGROUP_STATIC_HUGE, RENDERGROUP_OPAQUE_HUGE, RENDERGROUP_STATIC, RENDERGROUP_OPAQUE, RENDERGROUP_TRANSLUCENT, RENDERGROUP_BOTH, RENDERGROUP_VIEWMODEL, RENDERGROUP_VIEWMODEL_TRANSLUCENT, RENDERGROUP_OPAQUE_BRUSH, RENDERGROUP_OTHER = 0, 1, 6, 7, 8, 9, 10, 11, 12, 13
+STUDIO_RENDER, STUDIO_VIEWXFORMATTACHMENTS, STUDIO_DRAWTRANSLUCENTSUBMODELS, STUDIO_TWOPASS, STUDIO_TRANSPARENCY = 1, 2, 4, 8, 2147483648
+
+-- ---------------------------------------------------------------------------------------------------- textures
+local ITM = { __name = "ITexture", MetaName = "ITexture" }
+ITM.__index = function(t, k) return rawget(ITM, k) or noop end
+ITM.__tostring = function(t) return "ITexture [" .. t.name .. "]" end
+ITM.__eq = function(a, b) return rawget(a, "name") == rawget(b, "name") end
+_G.__ITM = ITM
+local texs = {}
+local function texture(name, w, h, n, err)
+    if not name then return nil end
+    local t = texs[name]
+    if t then if w then t.w, t.h, t.n, t.err = w, h, n, err end return t end
+    if not w then name, w, h, n, err = H.tex_info(name) end
+    if not name then return nil end
+    t = texs[name] or setmetatable({ name = name, w = w, h = h, n = n or 1, err = err }, ITM)
+    texs[name] = t
+    return t
+end
+function ITM:GetName() return self.name end
+function ITM:Width() return self.w end
+function ITM:Height() return self.h end
+function ITM:GetMappingWidth() return self.w end
+function ITM:GetMappingHeight() return self.h end
+function ITM:GetNumAnimationFrames() return self.n end
+function ITM:IsError() return self.err and true or false end
+function ITM:IsErrorTexture() return self.err and true or false end
+function ITM:GetColor() return Color(255, 255, 255) end
+function ITM:Download() end
+function GetRenderTarget(name, w, h) return texture(H.rt_get(tostring(name), w or ScrW(), h or ScrH())) end
+function GetRenderTargetEx(name, w, h, size)
+    if size == RT_SIZE_FULL_FRAME_BUFFER or size == RT_SIZE_FULL_FRAME_BUFFER_ROUNDED_UP then w, h = ScrW(), ScrH() end
+    return GetRenderTarget(name, w, h)
+end
+
+-- ---------------------------------------------------------------------------------------------------- materials
+local MTM = { __name = "IMaterial", MetaName = "IMaterial" }
+MTM.__index = function(t, k) return rawget(MTM, k) or noop end
+MTM.__tostring = function(t) return "Material [" .. t.name .. "]" end
+MTM.__eq = function(a, b) return rawget(a, "id") == rawget(b, "id") end
+_G.__MTM = MTM
+local mats = {}
+local function material(id, name, err, shader)
+    if not id then return nil end
+    local m = mats[id]
+    if not m then m = setmetatable({ id = id, name = name, err = err, shader = shader }, MTM) mats[id] = m else m.err = err m.shader = shader end
+    return m
+end
+_G.__material = material
+local byName = {}
+function Material(name, params)
+    name = tostring(name or "")
+    local m = byName[name]
+    if not m then m = material(H.mat_get(name)) byName[name] = m end
+    return m, 0
+end
+function CreateMaterial(name, shader, kv) return material(H.mat_make(tostring(name), tostring(shader or "UnlitGeneric"), kv or {})) end
+local function three(s)
+    local a, b, c = tostring(s or ""):match("([%-%d%.e]+)[%s,]+([%-%d%.e]+)[%s,]+([%-%d%.e]+)")
+    if not a then local n = tonumber((tostring(s or ""):gsub("[%[%]{}%s]", ""))) if n then return n, n, n end return nil end
+    local k = tostring(s):find("{", 1, true) and 1 / 255 or 1
+    return (tonumber(a) or 0) * k, (tonumber(b) or 0) * k, (tonumber(c) or 0) * k
+end
+function MTM:IsError() return self.err and true or false end
+function MTM:GetName() return self.name end
+function MTM:GetShader() return self.shader or "UnlitGeneric" end
+function MTM:GetString(k) return H.mat_val(self.id, k) end
+function MTM:GetFloat(k) local s = H.mat_val(self.id, k) if s == nil then return nil end return tonumber((tostring(s):gsub("[%[%]\"]", ""))) or three(s) or 0 end
+function MTM:GetInt(k) local f = self:GetFloat(k) return f and floor(f) or nil end
+function MTM:GetVector(k) local s = H.mat_val(self.id, k) if s == nil then return nil end local x, y, z = three(s) return Vector(x or 0, y or 0, z or 0) end
+MTM.GetVectorLinear = MTM.GetVector
+function MTM:GetVector4D(k) local v = self:GetVector(k) if v then return v.x, v.y, v.z, 0 end end
+function MTM:GetMatrix(k)
+    local s = H.mat_val(self.id, k)
+    local m = Matrix()
+    if s then
+        local n = {}
+        for x in tostring(s):gmatch("[%-%d%.e]+") do n[#n + 1] = tonumber(x) end
+        if #n >= 16 then m:SetUnpacked(unpack(n, 1, 16)) end
+    end
+    return m
+end
+function MTM:GetTexture(k) local n, w, h, c, e = H.mat_tex(self.id, k) if not n then return nil end return texture(n, w, h, c, e) end
+function MTM:SetTexture(k, t) H.mat_set(self.id, k, type(t) == "table" and t.name or tostring(t or "")) end
+function MTM:SetInt(k, v) H.mat_set(self.id, k, floor(tonumber(v) or 0)) end
+function MTM:SetFloat(k, v) H.mat_set(self.id, k, tonumber(v) or 0) end
+function MTM:SetString(k, v) H.mat_set(self.id, k, tostring(v)) end
+function MTM:SetVector(k, v) if v then H.mat_set(self.id, k, "[" .. v.x .. " " .. v.y .. " " .. v.z .. "]") end end
+MTM.SetVectorLinear = MTM.SetVector
+function MTM:SetVector4D(k, x, y, z, w) H.mat_set(self.id, k, "[" .. x .. " " .. y .. " " .. z .. " " .. (w or 0) .. "]") end
+function MTM:SetMatrix(k, m) H.mat_set(self.id, k, table.concat({ m:Unpack() }, " ")) end
+function MTM:SetUndefined(k) H.mat_set(self.id, k, nil) end
+function MTM:SetDynamicImage() end
+function MTM:SetShader(s) self.shader = s end
+function MTM:Recompute() end
+function MTM:GetKeyValues() local r = {} for k, v in pairs(H.mat_keys(self.id) or {}) do r[k] = tonumber(v) or v end return r end
+function MTM:Width() local t = self:GetTexture("$basetexture") return t and t.w or 32 end
+function MTM:Height() local t = self:GetTexture("$basetexture") return t and t.h or 32 end
+function MTM:GetColor() return Color(255, 255, 255) end
+-- a material's proxies of an addon's own
+local proxies = {}
+matproxy = stublib({ ProxyList = proxies, ActiveList = {} })
+function matproxy.Add(t) if type(t) == "table" and t.name then proxies[t.name:lower()] = t H.proxy_add(t.name) end end
+local active = {}
+function __gmod_proxy(name, id, ent)
+    local def = proxies[tostring(name):lower()]
+    local m = mats[id] or material(id, "proxy", false, "")
+    if not def or not m then return end
+    local key = id .. "|" .. name
+    local p = active[key]
+    L.pcallSide(true, function()
+        if not p then
+            p = setmetatable({}, { __index = def })
+            active[key] = p
+            local vals = {}
+            for k, v in pairs(H.mat_proxy(id, name) or {}) do vals[k] = v vals[k:lower()] = v end
+            if def.init then def.init(p, m, vals) end
+        end
+        if def.bind then
+            local ok, e = pcall(def.bind, p, m, L.ents[ent] or NULL)
+            if not ok then H.log("[matproxy " .. name .. "] " .. tostring(e)) end
+        end
+    end)
+end
+
+-- ---------------------------------------------------------------------------------------------------- the screen
+function ScrW() local w = H.r_viewport() return w end
+function ScrH() local _, h = H.r_viewport() return h end
+function surface.ScreenWidth() return ScrW() end
+function surface.ScreenHeight() return ScrH() end
+function ScreenScale(v) return v * ScrW() / 640 end
+function ScreenScaleH(v) return v * ScrH() / 480 end
+SScale = ScreenScale
+function DisableClipping(b) return false end
+local view, viewAt = nil, -1
+local function viewNow() local p, a, f, f43, g, g43, asp = H.r_view() return p, a, f, f43, g, g43, asp end
+function EyePos() local p = viewNow() return p or Vector() end
+function EyeAngles() local _, a = viewNow() return a or Angle() end
+function EyeVector() return EyeAngles():Forward() end
+function GetViewEntity() return LocalPlayer() end
+function render.GetViewSetup() local p, a, f, f43, g, g43, asp = viewNow() return { origin = p, angles = a, fov = f, fov_unscaled = f43, fovviewmodel = g, fovviewmodel_unscaled = g43, aspect = asp or 1, width = ScrW(), height = ScrH(), x = 0, y = 0, znear = 3, zfar = 28000, znearviewmodel = 1, zfarviewmodel = 28000 } end
+
+-- ---------------------------------------------------------------------------------------------------- cam
+function cam.Start2D() H.r_cam("2d") end
+function cam.End2D() H.r_cam("end") end
+function cam.Start3D(p, a, f, x, y, w, h, zn, zf) H.r_cam("3d", p, a, f, x, y, w, h, zn, zf) end
+function cam.End3D() H.r_cam("end") end
+function cam.Start(t) t = t or {} if t.type == "2D" then H.r_cam("2d") else H.r_cam("3d", t.origin, t.angles, t.fov, t.x, t.y, t.w, t.h, t.znear, t.zfar) end end
+function cam.End() H.r_cam("end") end
+function cam.Start3D2D(p, a, s) H.r_cam("3d2d", p, a, s) end
+function cam.End3D2D() H.r_cam("end") end
+function cam.IgnoreZ(b) H.r_ignorez(b and true or false) end
+function cam.PushModelMatrix(m, mul) H.r_push(m, mul and true or false) end
+function cam.PopModelMatrix() H.r_pop() end
+function cam.StartOrthoView() H.r_cam("2d") end
+function cam.EndOrthoView() H.r_cam("end") end
+function cam.GetModelMatrix() return Matrix() end
+
+-- ---------------------------------------------------------------------------------------------------- render
+local modR, modG, modB, blend = 1, 1, 1, 1
+function __render_reset() modR, modG, modB, blend = 1, 1, 1, 1 end
+function render.SetMaterial(m) H.r_mat(type(m) == "table" and m.id or nil) end
+function render.SetColorMaterial() H.r_mat(nil) end
+local colZ
+function render.SetColorMaterialIgnoreZ() colZ = colZ or CreateMaterial("__colourz", "UnlitGeneric", { ["$basetexture"] = "color/white", ["$vertexcolor"] = 1, ["$vertexalpha"] = 1, ["$ignorez"] = 1, ["$nocull"] = 1 }) H.r_mat(colZ.id) end
+function render.DrawBeam(a, b, w, u0, u1, c) H.r_beam(a, b, w or 1, u0 or 0, u1 or 1, rgba(c)) end
+function render.StartBeam(n) H.r_beamstart() end
+function render.AddBeam(p, w, t, c) H.r_beamadd(p, w or 1, t or 0, rgba(c)) end
+function render.EndBeam() H.r_beamend() end
+function render.DrawSprite(p, w, h, c) H.r_sprite(p, w or 1, h or w or 1, rgba(c)) end
+function render.DrawQuadEasy(p, n, w, h, c, rot) local r, g, b, a = rgba(c) H.r_quad(p, n, w or 1, h or 1, r, g, b, a, rot or 0) end
+function render.DrawQuad(p1, p2, p3, p4, c) H.r_quad4(p1, p2, p3, p4, rgba(c)) end
+function render.DrawSphere(p, r, lat, lon, c) H.r_sphere(p, r or 1, lat or 16, lon or 16, rgba(c)) end
+function render.DrawWireframeSphere(p, r, lat, lon, c)
+    lat, lon = min(lat or 8, 16), min(lon or 8, 16)
+    local cr, g, b, a = rgba(c)
+    local function at(i, j) local t, f = math.pi * i / lat, 2 * math.pi * j / lon return p + Vector(math.sin(t) * math.cos(f), math.sin(t) * math.sin(f), math.cos(t)) * r end
+    for i = 0, lat - 1 do for j = 0, lon - 1 do local q = at(i, j) H.r_line(q, at(i + 1, j), cr, g, b, a) if i > 0 then H.r_line(q, at(i, j + 1), cr, g, b, a) end end end
+end
+function render.DrawLine(a, b, c, z) local r, g, bl, al = rgba(c) H.r_line(a, b, r, g, bl, al, z and true or false) end
+function render.DrawBox(p, a, lo, hi, c) H.r_box(p, a, lo, hi, rgba(c)) end
+function render.DrawWireframeBox(p, a, lo, hi, c) local r, g, b, al = rgba(c) H.r_box(p, a, lo, hi, r, g, b, al, true) end
+function render.SetColorModulation(r, g, b) modR, modG, modB = r or 1, g or 1, b or 1 H.r_modul(modR, modG, modB) end
+function render.GetColorModulation() return modR, modG, modB end
+function render.SetBlend(a) blend = a or 1 H.r_alpha(blend) end
+function render.GetBlend() return blend end
+function render.MaterialOverride(m) H.r_override(type(m) == "table" and m.id or nil) end
+render.ModelMaterialOverride = render.MaterialOverride
+function render.MaterialOverrideByIndex(i, m) end
+function render.BrushMaterialOverride() end
+function render.WorldMaterialOverride() end
+local lit = { 1, 1, 1 }
+function render.SuppressEngineLighting(b) H.r_dark(b and true or false, lit[1], lit[2], lit[3]) end
+function render.ResetModelLighting(r, g, b) lit = { r or 1, g or 1, b or 1 } H.r_dark(true, lit[1], lit[2], lit[3]) end
+function render.SetModelLighting(i, r, g, b) lit = { max(lit[1], r or 0), max(lit[2], g or 0), max(lit[3], b or 0) } H.r_dark(true, lit[1], lit[2], lit[3]) end
+function render.SetAmbientLight() end
+function render.SetLightingOrigin() end
+function render.SetLocalModelLights() end
+function render.OverrideDepthEnable(on, write) H.r_depth(on and true or false, write and true or false) end
+function render.OverrideBlend(on, s, d, f, sa, da) H.r_blendfn(on and true or false, s, d, sa or s, da or d) end
+function render.OverrideBlendFunc(on, s, d, sa, da) H.r_blendfn(on and true or false, s, d, sa or s, da or d) end
+function render.OverrideColorWriteEnable(on, v) H.r_mask(on and true or false, v and true or false) end
+function render.OverrideAlphaWriteEnable(on, v) H.r_maska(on and true or false, v and true or false) end
+function render.SetWriteDepthToDestAlpha() end
+function render.SetStencilEnable(b) H.r_stencil("on", b and true or false) end
+function render.SetStencilReferenceValue(v) H.r_stencil("ref", v or 0) end
+function render.SetStencilTestMask(v) H.r_stencil("read", v or 255) end
+function render.SetStencilWriteMask(v) H.r_stencil("write", v or 255) end
+function render.SetStencilCompareFunction(v) H.r_stencil("comp", v or STENCIL_ALWAYS) end
+function render.SetStencilPassOperation(v) H.r_stencil("pass", v or STENCIL_KEEP) end
+function render.SetStencilFailOperation(v) H.r_stencil("fail", v or STENCIL_KEEP) end
+function render.SetStencilZFailOperation(v) H.r_stencil("zfail", v or STENCIL_KEEP) end
+function render.ClearStencil() H.r_stencilclear() end
+function render.ClearStencilBufferRectangle() H.r_stencilclear() end
+function render.PerformFullScreenStencilOperation() H.r_mask(true, false) H.r_mat(nil) H.r_whole() H.r_mask(false, true) end
+function render.Clear(r, g, b, a, depth, stencil) H.r_clear(r or 0, g or 0, b or 0, a or 255, depth and true or false) if stencil then H.r_stencilclear() end end
+function render.ClearDepth(stencil) H.r_clear(nil, nil, nil, nil, true) if stencil then H.r_stencilclear() end end
+function render.ClearRenderTarget(t, c) render.PushRenderTarget(t) render.Clear(c.r, c.g, c.b, c.a) render.PopRenderTarget() end
+function render.PushRenderTarget(t, x, y, w, h) H.r_target("push", t and t.name or "_rt_none", x, y, w, h) end
+function render.PopRenderTarget() H.r_target("pop") end
+local setTarget = false
+function render.SetRenderTarget(t)
+    if setTarget then H.r_target("pop") setTarget = false end
+    if type(t) == "table" and t.name and t.name ~= "_rt_screen" then H.r_target("push", t.name) setTarget = true end
+end
+function render.GetRenderTarget() local n = H.r_target_name() if n then return texture(n) end return texture("_rt_screen", ScrW(), ScrH(), 1, false) end
+function render.SetViewPort() end
+function render.GetScreenEffectTexture(i) return texture(H.r_grabname(), ScrW(), ScrH(), 1, false) end
+function render.GetFullScreenDepthTexture() return texture("_rt_fullframedepth", ScrW(), ScrH(), 1, false) end
+function render.UpdateScreenEffectTexture() H.r_grab() end
+function render.UpdateFullScreenDepthTexture() end
+function render.UpdatePowerOfTwoTexture() H.r_grab() return render.GetScreenEffectTexture() end
+function render.UpdateRefractTexture() H.r_grab() end
+function render.CopyRenderTargetToTexture(t) if t then H.r_grab(t.name) end end
+function render.CopyTexture(a, b) if a and b then render.PushRenderTarget(b) render.DrawTextureToScreen(a) render.PopRenderTarget() end end
+function render.DrawScreenQuad() H.r_whole() end
+function render.DrawScreenQuadEx(x, y, w, h) H.r_whole() end
+local texMat
+function render.DrawTextureToScreen(t) render.DrawTextureToScreenRect(t, 0, 0, ScrW(), ScrH()) end
+function render.DrawTextureToScreenRect(t, x, y, w, h)
+    if not t then return end
+    texMat = CreateMaterial("__tts_" .. t.name, "UnlitGeneric", { ["$basetexture"] = t.name, ["$ignorez"] = 1 })
+    H.s_mat(texMat.id) H.s_tex(x, y, w, h, 255, 255, 255, 255, 0, 0, 1, 1, 0) H.s_mat(nil)
+end
+function render.BlurRenderTarget() end
+function render.GetBloomTex0() return GetRenderTarget("_rt_bloom0", 256, 256) end
+render.GetBloomTex1 = render.GetBloomTex0
+function render.GetMoBlurTex0() return GetRenderTarget("_rt_moblur0", ScrW(), ScrH()) end
+render.GetMoBlurTex1 = render.GetMoBlurTex0
+function render.GetSuperFPTex() return GetRenderTarget("_rt_superfp", ScrW(), ScrH()) end
+render.GetSuperFPTex2 = render.GetSuperFPTex
+function render.GetSmallTex0() return GetRenderTarget("_rt_small0", 256, 256) end
+function render.ComputeLighting(p, n) return Vector(H.r_light(p, n)) end
+function render.ComputeDynamicLighting(p, n) return Vector() end
+function render.GetLightColor(p) return Vector(H.r_light(p)) end
+function render.GetSurfaceColor() return Vector(0.5, 0.5, 0.5) end
+function render.GetAmbientLightColor() return Vector(H.r_light(nil, Vector(0, 0, -1))) end
+function render.SetLightingMode() end
+function render.GetToneMappingScaleLinear() return Vector(1, 1, 1) end
+function render.SetToneMappingScaleLinear() end
+function render.ResetToneMappingScale() end
+function render.TurnOnToneMapping() end
+function render.GetHDREnabled() return false end
+function render.SupportsHDR() return false end
+function render.SupportsPixelShaders_1_4() return true end
+function render.SupportsPixelShaders_2_0() return true end
+function render.SupportsVertexShaders_2_0() return true end
+function render.GetDXLevel() return 95 end
+function render.MaxTextureWidth() return 4096 end
+render.MaxTextureHeight = render.MaxTextureWidth
+function render.RenderView() end
+-- the world's fog: kept while a SetupWorldFog hook says so (__gmod_fog)
+local fog = { mode = 0, from = 0, to = 0, density = 1, r = 255, g = 255, b = 255 }
+function render.FogMode(m) fog.mode = m or 0 end
+function render.FogStart(v) fog.from = v or 0 end
+function render.FogEnd(v) fog.to = v or 0 end
+function render.FogMaxDensity(v) fog.density = v or 1 end
+function render.FogColor(r, g, b) fog.r, fog.g, fog.b = r or 255, g or 255, b or 255 end
+function render.SetFogZ() end
+function render.GetFogMode() return fog.mode end
+function render.GetFogDistances() return fog.from, fog.to, 0 end
+function render.GetFogColor() return fog.r, fog.g, fog.b end
+_G.__fog = fog
+function render.Model(t, ent)
+    local e = ent or ClientsideModel(t.model)
+    if t.model and ent then ent:SetModel(t.model) end
+    if t.pos then e:SetPos(t.pos) end
+    if t.angle then e:SetAngles(t.angle) end
+    e:DrawModel()
+    if not ent then e:Remove() end
+end
+
+-- ---------------------------------------------------------------------------------------------------- mesh
+mesh = {}
+local into, intoV, intoN, intoP, cur = nil, nil, 0, 0, nil
+local kept = {}
+function mesh.Begin(a, b, c)
+    if type(a) == "table" then into, intoV, intoN, intoP, cur = a, {}, 0, b, { u = 0, v = 0, color = { r = 255, g = 255, b = 255, a = 255 } } return end
+    into = nil
+    if b == nil or a ~= nil and c == nil then H.m_begin(a) else H.m_begin(b) end
+end
+function mesh.Position(p, y, z) if into then cur.pos = type(p) == "number" and Vector(p, y, z) or Vector(p) else H.m_pos(p, y, z) end end
+function mesh.TexCoord(s, u, v) if into then if s == 0 then cur.u, cur.v = u, v end else H.m_uv(s, u, v) end end
+function mesh.Color(r, g, b, a) if into then cur.color = { r = r, g = g, b = b, a = a or 255 } else H.m_col(r, g, b, a or 255) end end
+function mesh.Normal() end
+function mesh.UserData() end
+function mesh.TangentS() end
+function mesh.TangentT() end
+function mesh.Specular() end
+function mesh.BoneData() end
+function mesh.VertexCount() if into then return intoN end return H.m_count() end
+function mesh.AdvanceVertex()
+    if not into then H.m_next() return end
+    intoN = intoN + 1
+    intoV[intoN] = { pos = cur.pos or Vector(), u = cur.u, v = cur.v, color = cur.color }
+end
+local function triangles(v, n, p)
+    local t = {}
+    local function add(i, j, k) t[#t + 1] = v[i] t[#t + 1] = v[j] t[#t + 1] = v[k] end
+    if p == MATERIAL_TRIANGLES then return v
+    elseif p == MATERIAL_QUADS then for i = 1, n - 3, 4 do add(i, i + 1, i + 2) add(i, i + 2, i + 3) end
+    elseif p == MATERIAL_TRIANGLE_STRIP then for i = 1, n - 2 do if i % 2 == 1 then add(i, i + 1, i + 2) else add(i + 1, i, i + 2) end end
+    elseif p == MATERIAL_POLYGON then for i = 2, n - 1 do add(1, i, i + 1) end end
+    return t
+end
+function mesh.End()
+    if not into then H.m_end() return end
+    local m = into
+    into = nil
+    m:BuildFromTriangles(triangles(intoV, intoN, intoP))
+end
+function mesh.Quad(p1, p2, p3, p4, c) render.DrawQuad(p1, p2, p3, p4, c) end
+function mesh.QuadEasy(p, n, w, h, c) render.DrawQuadEasy(p, n, w, h, c) end
+local IMM = { __name = "IMesh", MetaName = "IMesh" }
+IMM.__index = IMM
+function Mesh(m) return setmetatable({}, IMM) end
+function IMM:BuildFromTriangles(t) if self.id then H.im_free(self.id) end self.id = H.im_make(t) end
+function IMM:Draw() if self.id then H.im_draw(self.id) end end
+function IMM:DrawSkinned() self:Draw() end
+function IMM:Destroy() if self.id then H.im_free(self.id) self.id = nil end self.gone = true end
+function IMM:IsValid() return not self.gone end
+
+-- ---------------------------------------------------------------------------------------------------- surface
+local dr, dg, db, da = 255, 255, 255, 255
+local tr, tg, tb, ta = 255, 255, 255, 255
+local tx, ty, font, mul = 0, 0, "Default", 1
+local fonts = {}
+function surface.CreateFont(name, t)
+    t = t or {}
+    fonts[name] = t
+    H.font_make(name, t.font or "Arial", t.size or 13, t.weight or 500, t.italic and true or false)
+end
+for n, t in pairs({ Default = { "Tahoma", 13, 500 }, DefaultFixed = { "Lucida Console", 10, 0 }, DefaultFixedDropShadow = { "Lucida Console", 10, 0 }, DefaultSmall = { "Tahoma", 11, 0 }, DefaultBold = { "Tahoma", 13, 800 }, DefaultUnderline = { "Tahoma", 13, 500 },
+    DermaDefault = { "Tahoma", 13, 500 }, DermaDefaultBold = { "Tahoma", 13, 800 }, DermaLarge = { "Roboto", 32, 500 }, Trebuchet18 = { "Trebuchet MS", 18, 900 }, Trebuchet24 = { "Trebuchet MS", 24, 900 }, TargetID = { "Trebuchet MS", 24, 900 }, TargetIDSmall = { "Trebuchet MS", 18, 900 },
+    ChatFont = { "Verdana", 17, 700 }, HudHintTextLarge = { "Verdana", 14, 1000 }, HudHintTextSmall = { "Verdana", 11, 0 }, HudDefault = { "Verdana", 18, 700 }, HudSelectionText = { "Verdana", 13, 700 }, CenterPrintText = { "Trebuchet MS", 18, 900 }, CloseCaption_Normal = { "Tahoma", 26, 500 },
+    CloseCaption_Bold = { "Tahoma", 26, 900 }, BudgetLabel = { "Courier New", 14, 400 }, DebugOverlay = { "Courier New", 14, 400 }, DebugFixed = { "Courier New", 14, 400 }, DebugFixedSmall = { "Courier New", 14, 400 }, HudNumbers = { "Trebuchet MS", 32, 0 }, HudNumbersSmall = { "Trebuchet MS", 16, 1000 }, Marlett = { "Marlett", 14, 0 },
+    HL2MPTypeDeath = { "HL2MP", 48, 0 }, CreditsText = { "Trebuchet MS", 20, 900 }, GModNotify = { "Arial", 20, 1000 }, ScoreboardDefault = { "Helvetica", 22, 800 }, ScoreboardDefaultTitle = { "Helvetica", 32, 800 }, Trebuchet22 = { "Trebuchet MS", 22, 900 } }) do
+    surface.CreateFont(n, { font = t[1], size = t[2], weight = t[3] })
+end
+function surface.SetFont(f) font = f end
+function surface.GetFont() return font end
+function surface.GetTextSize(s) return H.font_size(font, tostring(s)) end
+function surface.SetAlphaMultiplier(a) mul = a or 1 end
+function surface.GetAlphaMultiplier() return mul end
+function surface.SetDrawColor(r, g, b, a) if type(r) == "table" then r, g, b, a = r.r, r.g, r.b, r.a end dr, dg, db, da = r or 255, g or 255, b or 255, a or 255 end
+function surface.GetDrawColor() return Color(dr, dg, db, da) end
+function surface.SetTextColor(r, g, b, a) if type(r) == "table" then r, g, b, a = r.r, r.g, r.b, r.a end tr, tg, tb, ta = r or 255, g or 255, b or 255, a or 255 end
+function surface.GetTextColor() return Color(tr, tg, tb, ta) end
+function surface.SetTextPos(x, y) tx, ty = x or 0, y or 0 end
+function surface.GetTextPos() return tx, ty end
+function surface.DrawText(s) s = tostring(s) H.s_text(font, s, tx, ty, tr, tg, tb, ta * mul) local w = H.font_size(font, s) tx = tx + w end
+function surface.DrawRect(x, y, w, h) H.s_rect(x, y, w, h, dr, dg, db, da * mul) end
+function surface.DrawOutlinedRect(x, y, w, h, t)
+    t = t or 1
+    local a = da * mul
+    H.s_rect(x, y, w, t, dr, dg, db, a) H.s_rect(x, y + h - t, w, t, dr, dg, db, a)
+    H.s_rect(x, y + t, t, h - t * 2, dr, dg, db, a) H.s_rect(x + w - t, y + t, t, h - t * 2, dr, dg, db, a)
+end
+function surface.DrawLine(x1, y1, x2, y2) H.s_line(x1, y1, x2, y2, dr, dg, db, da * mul) end
+function surface.SetMaterial(m) H.s_mat(type(m) == "table" and m.id or nil) end
+function surface.GetTextureID(name) local m = Material(name) return m and m.id or 0 end
+function surface.SetTexture(id) if type(id) == "string" then id = surface.GetTextureID(id) end H.s_mat(type(id) == "number" and id or nil) end
+function surface.GetTextureSize(id) local m = mats[id] if m then return m:Width(), m:Height() end return 32, 32 end
+function surface.GetTextureNameByID(id) local m = mats[id] return m and m.name or "" end
+function surface.DrawTexturedRect(x, y, w, h) H.s_tex(x, y, w, h, dr, dg, db, da * mul, 0, 0, 1, 1, 0) end
+function surface.DrawTexturedRectUV(x, y, w, h, u0, v0, u1, v1) H.s_tex(x, y, w, h, dr, dg, db, da * mul, u0, v0, u1, v1, 0) end
+function surface.DrawTexturedRectRotated(x, y, w, h, r) H.s_tex(x - w / 2, y - h / 2, w, h, dr, dg, db, da * mul, 0, 0, 1, 1, r or 0) end
+function surface.DrawTexturedRectRotatedPoint(x, y, w, h, r, x0, y0) local c, s = math.cos(math.rad(r)), math.sin(math.rad(r)) surface.DrawTexturedRectRotated(x + y0 * s - x0 * c, y + y0 * c + x0 * s, w, h, r) end
+function surface.DrawPoly(t) H.s_poly(t, dr, dg, db, da * mul) end
+function surface.DrawCircle(x, y, r, cr, cg, cb, ca)
+    if type(cr) == "table" then cr, cg, cb, ca = cr.r, cr.g, cr.b, cr.a end
+    local n = max(12, min(48, floor(r)))
+    local px, py = x + r, y
+    for i = 1, n do
+        local t = math.pi * 2 * i / n
+        local qx, qy = x + math.cos(t) * r, y + math.sin(t) * r
+        H.s_line(px, py, qx, qy, cr or 255, cg or 255, cb or 255, (ca or 255) * mul)
+        px, py = qx, qy
+    end
+end
+function surface.GetHUDTexture() return nil end
+function surface.DrawPanel() end
+function surface.SetDrawColorUnpacked(r, g, b, a) dr, dg, db, da = r, g, b, a end
+
+-- ---------------------------------------------------------------------------------------------------- draw
+function draw.NoTexture() H.s_mat(nil) end
+function draw.GetFontHeight(f) local _, h = H.font_size(f, "W") return h end
+function draw.RoundedBox(r, x, y, w, h, c) H.s_round(r or 0, x, y, w, h, c.r, c.g, c.b, (c.a or 255) * mul, 15) end
+function draw.RoundedBoxEx(r, x, y, w, h, c, tl, tr2, bl, br) H.s_round(r or 0, x, y, w, h, c.r, c.g, c.b, (c.a or 255) * mul, (tl and 1 or 0) + (tr2 and 2 or 0) + (bl and 4 or 0) + (br and 8 or 0)) end
+function draw.SimpleText(s, f, x, y, c, ax, ay)
+    s, f, x, y, c = tostring(s), f or "DermaDefault", x or 0, y or 0, c or color_white
+    local w, h = H.font_size(f, s)
+    if ax == TEXT_ALIGN_CENTER then x = x - w / 2 elseif ax == TEXT_ALIGN_RIGHT then x = x - w end
+    if ay == TEXT_ALIGN_CENTER then y = y - h / 2 elseif ay == TEXT_ALIGN_BOTTOM then y = y - h end
+    H.s_text(f, s, math.ceil(x), math.ceil(y), c.r, c.g, c.b, (c.a or 255) * mul)
+    return w, h
+end
+function draw.SimpleTextOutlined(s, f, x, y, c, ax, ay, n, oc)
+    n = min(n or 1, 4)
+    if n > 0 then for _, d in ipairs({ { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 }, { 1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 } }) do draw.SimpleText(s, f, x + d[1] * n, y + d[2] * n, oc or color_black, ax, ay) end end
+    return draw.SimpleText(s, f, x, y, c, ax, ay)
+end
+function draw.DrawText(s, f, x, y, c, ax)
+    local h = draw.GetFontHeight(f or "DermaDefault")
+    for line in (tostring(s) .. "\n"):gmatch("(.-)\r?\n") do if line ~= "" then draw.SimpleText(line:gsub("\t", "    "), f, x, y, c, ax) end y = y + h end
+end
+function draw.Text(t) return draw.SimpleText(t.text, t.font, t.pos[1], t.pos[2], t.color, t.xalign, t.yalign) end
+function draw.TextShadow(t, d, a) local p, c = t.pos, t.color t.pos, t.color = { p[1] + d, p[2] + d }, Color(0, 0, 0, a or 200) draw.Text(t) t.pos, t.color = p, c return draw.Text(t) end
+function draw.WordBox(b, x, y, s, f, bc, c) local w, h = H.font_size(f, tostring(s)) draw.RoundedBox(b, x, y, w + b * 2, h + b * 2, bc) draw.SimpleText(s, f, x + b, y + b, c) return w + b * 2, h + b * 2 end
+function draw.TexturedQuad(t) surface.SetTexture(t.texture) surface.SetDrawColor(t.color or color_white) surface.DrawTexturedRect(t.x, t.y, t.w, t.h) end
+
+-- ---------------------------------------------------------------------------------------------------- the whole picture's effects
+function DrawColorModify(t)
+    t = t or {}
+    H.r_screen("colour", t["$pp_colour_addr"] or 0, t["$pp_colour_addg"] or 0, t["$pp_colour_addb"] or 0, t["$pp_colour_brightness"] or 0, t["$pp_colour_contrast"] or 1, t["$pp_colour_colour"] or 1,
+        t["$pp_colour_mulr"] or 0, t["$pp_colour_mulg"] or 0, t["$pp_colour_mulb"] or 0)
+end
+function DrawSharpen(c, d) H.r_screen("sharpen", c or 0, d or 1) end
+function DrawSobel(t) H.r_screen("sobel", t or 0.5) end
+function DrawTexturize(s, m) if type(m) == "table" then H.r_screen("texturize", s or 1, m.id) end end
+function DrawMaterialOverlay(m, amount)
+    local mat = type(m) == "table" and m or Material(tostring(m))
+    if mat:IsError() then return end
+    if amount then mat:SetFloat("$refractamount", amount) end
+    render.UpdateScreenEffectTexture()
+    render.SetMaterial(mat)
+    render.DrawScreenQuad()
+end
+local blurMat, blurAt
+function DrawMotionBlur(add, seen, delay)
+    local t = GetRenderTarget("_rt_moblur0", ScrW(), ScrH())
+    if not blurMat then blurMat = CreateMaterial("__moblur", "UnlitGeneric", { ["$basetexture"] = "_rt_moblur0", ["$vertexalpha"] = 1, ["$vertexcolor"] = 1, ["$translucent"] = 1, ["$ignorez"] = 1 }) end
+    -- the screens before, over this one; then this one kept
+    if blurAt and FrameNumber() - blurAt < 30 then
+        H.s_mat(blurMat.id) H.s_tex(0, 0, ScrW(), ScrH(), 255, 255, 255, 255 * math.Clamp((seen or 1) * (1 - (add or 0.4)), 0, 0.92), 0, 0, 1, 1, 0) H.s_mat(nil)
+    end
+    H.r_grab(t.name)
+    blurAt = FrameNumber()
+end
+function DrawBloom() end
+function DrawToyTown() end
+function DrawBokehDOF() end
+function DrawSunbeams() end
+
+-- ---------------------------------------------------------------------------------------------------- lights
+-- DynamicLight(n): its fields set after it's given; taken at the frame's end
+local lights = {}
+local DLM = { __index = function(t, k) return rawget(t, tostring(k):lower()) or nil end, __newindex = function(t, k, v) rawset(t, tostring(k):lower(), own(v)) end }
+function DynamicLight(i) local t = setmetatable({}, DLM) lights[i or 0] = t return t end
+_G.__lightsOut = function()
+    for i, t in pairs(lights) do
+        lights[i] = nil
+        local p = rawget(t, "pos")
+        if p then H.dlight(i, p, rawget(t, "r") or 255, rawget(t, "g") or 255, rawget(t, "b") or 255, rawget(t, "brightness") or 1, rawget(t, "size") or 128, rawget(t, "decay") or 0, rawget(t, "dietime") or 0) end
+    end
+end
+function ProjectedTexture() return setmetatable({}, { __index = function(_, k) if k == "IsValid" then return function() return true end end return noop end }) end

@@ -350,8 +350,9 @@ public partial class Game
         var sh = Shader.Find("Hidden/Delirium/Post");
         if (sh == null || !sh.isSupported) { Debug.LogWarning("[Look] no Hidden/Delirium/Post shader"); return; }
         postMat = new Material(sh) { hideFlags = HideFlags.DontSave };
-        if (cam.GetComponent<AfterView>() == null) cam.gameObject.AddComponent<AfterView>().G = this;
+        AfterViewMake();
     }
+    void AfterViewMake() { if (cam != null && cam.GetComponent<AfterView>() == null) cam.gameObject.AddComponent<AfterView>().G = this; }
 
     static RenderTextureFormat ViewFormat()
     {
@@ -372,10 +373,11 @@ public partial class Game
     {
         if (!PostOn || view == null || cam.targetTexture != view) return;
         int w = view.width, h = view.height;
-        if (finished == null || finished.width != w || finished.height != h)
+        int deep = GwDraws ? 24 : 0; // (a GMod HUD's stencil)
+        if (finished == null || finished.width != w || finished.height != h || finished.depth != deep)
         {
             FreeFinished();
-            finished = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32) { name = "Finished", filterMode = FilterMode.Bilinear };
+            finished = new RenderTexture(w, h, deep, RenderTextureFormat.ARGB32) { name = "Finished", filterMode = FilterMode.Bilinear };
             finished.Create();
         }
         var was = RenderTexture.active;
@@ -431,7 +433,7 @@ public partial class Game
     class AfterView : MonoBehaviour
     {
         public Game G;
-        void OnPostRender() { if (G != null) G.Post(); }
+        void OnPostRender() { if (G == null) return; G.Post(); G.GwAfterView(); }
     }
 
     // ------------------------------------------------------------------ Settings

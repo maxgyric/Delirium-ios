@@ -33,6 +33,9 @@ pub struct Vertex {
 pub struct Mesh {
     pub material: usize,
     pub tris: Vec<[u32; 3]>,
+    /// its body part and which of that part's models it's in (read_all; read gives only each part's first)
+    pub part: usize,
+    pub model: usize,
 }
 
 pub struct Model {
@@ -52,6 +55,11 @@ pub struct Model {
 impl Model {
     /// `find`: a file of the model's ("models/x.vvd") from wherever the map's content is
     pub fn read(mdl_path: &str, find: &dyn Fn(&str) -> Option<Vec<u8>>, exists: &dyn Fn(&str) -> bool) -> Result<Model, String> {
+        Model::read_all(mdl_path, find, exists, false)
+    }
+
+    /// `all`: every body part's every model (a view model's body groups), not just the first of each
+    pub fn read_all(mdl_path: &str, find: &dyn Fn(&str) -> Option<Vec<u8>>, exists: &dyn Fn(&str) -> bool, all: bool) -> Result<Model, String> {
         let mdl = find(mdl_path).ok_or(format!("{mdl_path}: not found"))?;
         if mdl.get(0..4) != Some(b"IDST") { return Err(format!("{mdl_path}: not a model")); }
         let version = i32_at(&mdl, 4).unwrap_or(0);
@@ -130,7 +138,7 @@ impl Model {
             let vbp = vbpo + bp * 8;
             let (vnm, vmo) = (vt(vbp) as usize, vt(vbp + 4) as usize);
             // the first model of each body part (the others are its alternatives: a helmet or none)
-            for m in 0..nmod.min(vnm).min(1) {
+            for m in 0..nmod.min(vnm).min(if all { 64 } else { 1 }) {
                 let mm = mo + modi + m * 148;
                 let (nmesh, meshi, vstart) = (i32_at(&mdl, mm + 72).unwrap_or(0) as usize, i32_at(&mdl, mm + 76).unwrap_or(0) as usize, i32_at(&mdl, mm + 84).unwrap_or(0) as usize / 48);
                 let vm = vbp + vmo + m * 8;
@@ -165,7 +173,7 @@ impl Model {
                             t += 3;
                         }
                     }
-                    meshes.push(Mesh { material, tris });
+                    meshes.push(Mesh { material, tris, part: bp, model: m });
                 }
             }
         }

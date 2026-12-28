@@ -670,6 +670,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 			CallbackFunction continuation = null, bool thisCall = false, string debugText = null, DynValue unwindHandler = null)
 		{
 			DynValue fn = m_ValueStack.Peek(argsCount);
+			if (fn.Type == DataType.Tuple) fn = fn.ToScalar(); // (what a call gave, called: f()(x))
 			CallStackItemFlags flags = (thisCall ? CallStackItemFlags.MethodCall : CallStackItemFlags.None);
 
 			// if TCO threshold reached

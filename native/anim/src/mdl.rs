@@ -146,13 +146,16 @@ impl Mdl {
     }
 
     /// Animation `a`'s frame `f`: every bone's local frame (its parent's space)
-    pub fn frame(&self, a: usize, f: usize) -> Result<Vec<(Vec3, Quat)>, String> {
+    pub fn frame(&self, a: usize, f: usize) -> Result<Vec<(Vec3, Quat)>, String> { self.frame_of(a, f, false) }
+
+    /// The same; `delta`: an additive one's (a bone it doesn't move adds nothing)
+    pub fn frame_of(&self, a: usize, f: usize, delta: bool) -> Result<Vec<(Vec3, Quat)>, String> {
         if let Some(b) = self.baked.get(a).filter(|b| !b.is_empty()) {
             return Ok(b[f.min(b.len() - 1)].clone());
         }
         let d = &self.data;
         let ad = &self.anims[a];
-        let mut out: Vec<(Vec3, Quat)> = self.bones.iter().map(|b| (b.pos, b.quat)).collect();
+        let mut out: Vec<(Vec3, Quat)> = self.bones.iter().map(|b| if delta { (Vec3::ZERO, Quat::IDENTITY) } else { (b.pos, b.quat) }).collect();
         let mut frame = f.min(ad.frames - 1) as i32;
         let mut base = ad.at as i64 + ad.animindex as i64;
         if ad.sectionframes != 0 {

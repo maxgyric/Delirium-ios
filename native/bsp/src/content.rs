@@ -112,7 +112,7 @@ impl<'a> Content<'a> {
         for l in &self.loose {
             if let Ok(b) = std::fs::read(l.join(&path)) { return Some(b); }
         }
-        None
+        crate::packs::find(&path) // (any other addon here: a weapon base's textures and animations are its own addon's)
     }
 
     /// A material by its name ("concrete/concretefloor001a"): its texture's name and how it's drawn
@@ -159,7 +159,7 @@ fn color_of(s: &str) -> Option<[f32; 3]> {
 }
 
 /// A VMT's KeyValues flattened: (key, value) for every pair at any depth; the first key is the shader's name
-fn keyvalues(text: &str) -> Vec<(String, String)> {
+pub(crate) fn keyvalues(text: &str) -> Vec<(String, String)> {
     let mut toks = vec![];
     let mut it = text.chars().peekable();
     while let Some(&c) = it.peek() {

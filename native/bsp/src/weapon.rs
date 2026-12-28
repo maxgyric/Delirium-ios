@@ -50,6 +50,9 @@ pub fn extract(gma: &Path, prefixes: &[&str], out_dir: &Path) -> Result<usize, S
     // every file in it, one a line (which addon has a model)
     let _ = std::fs::create_dir_all(out_dir);
     let _ = std::fs::write(out_dir.join("_files.txt"), g.order.join("\n"));
+    // a packed addon (a Workshop download) unpacked whole beside it: its models and textures read from there, not
+    // unpacked again for each
+    if let Some(d) = g.unpacked() { let _ = std::fs::write(out_dir.join("_whole.gma"), d); }
     Ok(n)
 }
 

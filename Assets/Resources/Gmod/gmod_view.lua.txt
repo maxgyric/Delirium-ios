@@ -1,0 +1,917 @@
+-- Garry's Mod's models and first person for addons: what an entity's model plays and how it's drawn (sequences,
+-- body groups, skins, bones, attachments, ClientsideModel), the view model and where the weapon and Source put it, the
+-- hooks a frame's drawing runs, the player's keys, and the smaller libraries. Loaded after gmod_draw.lua.txt.
+
+local H = __h
+local L = __lib
+local noop, own, axes, stublib, pcallSide, call = L.noop, L.own, L.axes, L.stublib, L.pcallSide, L.call
+local ents_by_id, makeEnt = L.ents, L.makeEnt
+local EntityMeta, WeaponMeta, PlayerMeta, NPCMeta, CMD = L.EntityMeta, L.WeaponMeta, L.PlayerMeta, L.NPCMeta, L.CMD
+local isHero = L.isHero
+
+-- ---------------------------------------------------------------------------------------------------- an entity's model
+local vmEnt                          -- the view model (one, whoever's weapon it shows)
+-- the sandbox's number for what's drawn of it: read when something first asks (a weapon's sequences are its view model's)
+local function rid(e)
+    local id = rawget(e, "__id")
+    if rawget(e, "__rig") then return id end
+    local m = rawget(e, "__model")
+    if not m or m == "" then return -1 end
+    H.rig_model(id, m, true)
+    rawset(e, "__rig", true)
+    return id
+end
+local function sid(e) if rawget(e, "__kind") == "Weapon" then return vmEnt and rawget(vmEnt, "__id") or -1 end return rid(e) end
+_G.__rid = rid
+
+local setModel = EntityMeta.SetModel
+function EntityMeta:SetModel(m)
+    m = tostring(m or "")
+    if rawget(self, "__model") == m then return end
+    rawset(self, "__model", m)
+    local k = rawget(self, "__kind")
+    if k == "Player" or k == "NPC" or k == "Weapon" then return end
+    H.mdl_ask(m)
+    if rawget(self, "__rig") then H.rig_model(self.__id, m, true) end
+    if not rawget(self, "__csmodel") then H.ent_model(self.__id, m) end
+end
+function EntityMeta:GetModel() return rawget(self, "__model") or (rawget(self, "__kind") == "Weapon" and self.WorldModel) or (isHero(self) and "models/player/kleiner.mdl") or nil end
+function EntityMeta:SetModelScale(s) rawset(self, "__scale", tonumber(s) or 1) H.ent_scale(self.__id, tonumber(s) or 1) end
+function EntityMeta:GetModelScale() return rawget(self, "__scale") or 1 end
+function EntityMeta:GetModelBounds() local a, b = H.rig_bounds(rid(self)) return a or Vector(-8, -8, -8), b or Vector(8, 8, 8) end
+EntityMeta.GetModelRenderBounds = EntityMeta.GetModelBounds
+EntityMeta.GetRenderBounds = EntityMeta.GetModelBounds
+function EntityMeta:GetCollisionBounds() return self:OBBMins(), self:OBBMaxs() end
+function EntityMeta:OBBMins() if isHero(self) then return Vector(-16, -16, 0) elseif rawget(self, "__kind") == "NPC" then return Vector(-13, -13, 0) end return (self:GetModelBounds()) end
+function EntityMeta:OBBMaxs() if isHero(self) then return Vector(16, 16, 72) elseif rawget(self, "__kind") == "NPC" then return Vector(13, 13, 72) end local _, b = self:GetModelBounds() return b end
+function EntityMeta:WorldSpaceAABB() local p = self:GetPos() return p + self:OBBMins(), p + self:OBBMaxs() end
+
+-- its sequences: read once
+local function seqs(e)
+    local id = sid(e)
+    local m = rawget(e, "__kind") == "Weapon" and vmEnt or e
+    local l = rawget(m, "__seql")
+    if l and rawget(m, "__seqm") == rawget(m, "__model") then return l, id end
+    if not H.rig_ready(id) then return {}, id end
+    l = {}
+    for line in tostring(H.rig_seqs(id) or ""):gmatch("[^\n]+") do
+        local name, act, dur, flags, fps = line:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)")
+        if name then l[#l + 1] = { name = name, act = act, dur = tonumber(dur) or 0, loop = (tonumber(flags) or 0) % 2 == 1, fps = tonumber(fps) or 30 } end
+    end
+    rawset(m, "__seql", l) rawset(m, "__seqm", rawget(m, "__model"))
+    return l, id
+end
+local function seqAt(e, i) local l, id = seqs(e) return l[(i or 0) + 1], id end
+function EntityMeta:LookupSequence(name)
+    if type(name) == "number" then local q = seqAt(self, name) return q and name or -1, q and q.dur or 0 end
+    name = tostring(name):lower()
+    for i, q in ipairs((seqs(self))) do if q.name:lower() == name then return i - 1, q.dur end end
+    return -1, 0
+end
+function EntityMeta:SelectWeightedSequence(act)
+    local n, found = __actname(act), {}
+    for i, q in ipairs((seqs(self))) do if q.act == n then found[#found + 1] = i - 1 end end
+    return #found > 0 and found[math.random(#found)] or -1
+end
+function EntityMeta:SelectWeightedSequenceSeeded(act, seed) return self:SelectWeightedSequence(act) end
+function EntityMeta:GetSequence() local _, id = seqs(self) return H.rig_seq(id) or 0 end
+function EntityMeta:GetSequenceName(i) local q = seqAt(self, i) return q and q.name or "Unknown" end
+function EntityMeta:GetSequenceActivityName(i) local q = seqAt(self, i) return q and (q.act ~= "" and q.act or "ACT_INVALID") or "Not Found!" end
+function EntityMeta:GetSequenceActivity(i) local q = seqAt(self, i) if not q or q.act == "" then return -1 end return _G[q.act] or -1 end
+function EntityMeta:GetSequenceCount() return #(seqs(self)) end
+function EntityMeta:GetSequenceList() local t = {} for i, q in ipairs((seqs(self))) do t[i - 1] = q.name end return t end
+function EntityMeta:GetSequenceInfo(i) local q = seqAt(self, i) if not q then return nil end return { label = q.name, activityname = q.act, activity = q.act ~= "" and _G[q.act] or -1, fadeintime = 0.2, fadeouttime = 0.2, flags = q.loop and 1 or 0 } end
+function EntityMeta:GetAnimCount() return #(seqs(self)) end
+function EntityMeta:GetAnimInfo(i) local q = seqAt(self, i) return q and { label = q.name, fps = q.fps, numframes = math.floor(q.dur * q.fps + 1.5) } or nil end
+function EntityMeta:SequenceDuration(i)
+    local l, id = seqs(self)
+    if #l == 0 then return rawget(self, "__kind") == "Weapon" and self.__nw.__seqdur or rawget(self, "__owndur") or 0.5 end
+    local q = l[(i or H.rig_seq(id) or 0) + 1]
+    return q and q.dur or 0
+end
+function EntityMeta:SetSequence(i)
+    if type(i) == "string" then i = self:LookupSequence(i) end
+    local _, id = seqs(self)
+    i = tonumber(i) or 0
+    if i < 0 or H.rig_seq(id) == i then return end
+    H.rig_play(id, i, true)
+end
+function EntityMeta:ResetSequence(i)
+    if type(i) == "string" then i = self:LookupSequence(i) end
+    local _, id = seqs(self)
+    i = tonumber(i) or 0
+    if i < 0 then return end
+    if H.rig_seq(id) ~= i then H.rig_play(id, i, false) end
+end
+function EntityMeta:ResetSequenceInfo() local _, id = seqs(self) H.rig_rate(id, 1) end
+function EntityMeta:SetCycle(c) local _, id = seqs(self) H.rig_cycle(id, tonumber(c) or 0) end
+function EntityMeta:GetCycle() local _, id = seqs(self) return H.rig_cycle(id) or 0 end
+function EntityMeta:SetPlaybackRate(r) local _, id = seqs(self) rawset(self, "__rate", tonumber(r) or 1) H.rig_rate(id, tonumber(r) or 1) end
+function EntityMeta:GetPlaybackRate() return rawget(self, "__rate") or 1 end
+function EntityMeta:IsSequenceFinished() return self:GetCycle() >= 0.999 end
+function EntityMeta:FrameAdvance() end
+function EntityMeta:SetAnimTime() end
+function EntityMeta:SetPoseParameter(n, v) local id = sid(self) H.rig_param(id, tostring(n), tonumber(v) or 0) end
+function EntityMeta:GetPoseParameter(n) return H.rig_param(sid(self), tostring(n)) or 0 end
+function EntityMeta:LookupPoseParameter() return -1 end
+function EntityMeta:GetNumPoseParameters() return 0 end
+function EntityMeta:ClearPoseParameters() end
+function EntityMeta:SetAutomaticFrameAdvance() end
+
+-- body groups, skins, colours, materials
+function EntityMeta:GetBodyGroups() return H.rig_groups(rid(self)) or {} end
+function EntityMeta:GetNumBodyGroups() return #self:GetBodyGroups() end
+function EntityMeta:GetBodygroupCount(i) local g = self:GetBodyGroups()[(i or 0) + 1] return g and g.num or 0 end
+function EntityMeta:GetBodygroupName(i) local g = self:GetBodyGroups()[(i or 0) + 1] return g and g.name or "" end
+function EntityMeta:FindBodygroupByName(n) n = tostring(n):lower() for _, g in ipairs(self:GetBodyGroups()) do if g.name:lower() == n then return g.id end end return -1 end
+function EntityMeta:SetBodygroup(i, v) if rawget(self, "__kind") == "Weapon" then return end H.rig_group(rid(self), i or 0, v or 0) rawset(self, "__own", true) end
+function EntityMeta:GetBodygroup(i) return H.rig_group(rid(self), i or 0) or 0 end
+function EntityMeta:SetBodyGroups(s) s = tostring(s or "") for i = 1, #s do self:SetBodygroup(i - 1, tonumber(s:sub(i, i), 36) or 0) end end
+function EntityMeta:SetSkin(s) rawset(self, "__skin", s) if rawget(self, "__kind") ~= "Weapon" then H.rig_skin(rid(self), s or 0) rawset(self, "__own", true) end end
+function EntityMeta:SkinCount() return H.rig_skins(rid(self)) or 1 end
+function EntityMeta:SetColor(c) c = c or color_white rawset(self, "__color", Color(c.r, c.g, c.b, c.a)) if rawget(self, "__model") then H.rig_color(rid(self), c.r, c.g, c.b, c.a or 255) rawset(self, "__own", true) end end
+function EntityMeta:GetColor() local c = rawget(self, "__color") return c and Color(c.r, c.g, c.b, c.a) or Color(255, 255, 255) end
+function EntityMeta:GetColor4Part() local c = self:GetColor() return c.r, c.g, c.b, c.a end
+local function matName(m) if type(m) == "table" then return m.name and "!" .. m.name or "" end return tostring(m or "") end
+function EntityMeta:SetMaterial(m) m = matName(m) rawset(self, "__mat", m) if rawget(self, "__kind") ~= "Weapon" and rawget(self, "__model") then H.rig_mat(rid(self), m) rawset(self, "__own", true) end end
+function EntityMeta:GetMaterial() return rawget(self, "__mat") or "" end
+function EntityMeta:SetSubMaterial(i, m)
+    if rawget(self, "__kind") == "Weapon" then return end
+    if i == nil then H.rig_submat(rid(self)) rawset(self, "__subs", nil) return end
+    m = matName(m)
+    local t = rawget(self, "__subs") or {} rawset(self, "__subs", t)
+    t[i] = m
+    H.rig_submat(rid(self), i, m) rawset(self, "__own", true)
+end
+function EntityMeta:GetSubMaterial(i) local t = rawget(self, "__subs") return t and t[i] or "" end
+function EntityMeta:GetMaterials()
+    if self.__id == 0 then return H.world_mats() or {} end
+    return H.rig_mats(rid(self)) or {}
+end
+
+-- bones
+local heroBoneCount, heroLookup, heroName, heroParent = EntityMeta.GetBoneCount, EntityMeta.LookupBone, EntityMeta.GetBoneName, EntityMeta.GetBoneParent
+local heroMatrix, heroSetMatrix, heroPosition = EntityMeta.GetBoneMatrix, EntityMeta.SetBoneMatrix, EntityMeta.GetBonePosition
+local heroAngles, heroMove = EntityMeta.ManipulateBoneAngles, EntityMeta.ManipulateBonePosition
+-- where it's drawn: told to the sandbox before its bones or attachments are asked for
+local function place(e)
+    local id = rid(e)
+    if e == vmEnt or id < 0 then return id end
+    H.rig_place(id, e:GetRenderOrigin() or e:GetPos(), e:GetRenderAngles() or e:GetAngles(), e:GetModelScale())
+    return id
+end
+function EntityMeta:GetBoneCount() if isHero(self) then return heroBoneCount(self) end return H.rig_bonen(rid(self)) or 0 end
+function EntityMeta:LookupBone(n) if isHero(self) then return heroLookup(self, n) end return H.rig_bone(rid(self), tostring(n)) end
+function EntityMeta:GetBoneName(i) if isHero(self) then return heroName(self, i) end return H.rig_bonename(rid(self), i or 0) or "__INVALIDBONE__" end
+function EntityMeta:GetBoneParent(i) if isHero(self) then return heroParent(self, i) end return H.rig_boneparent(rid(self), i or 0) or -1 end
+function EntityMeta:GetChildBones(i) local r = {} for b = 0, self:GetBoneCount() - 1 do if self:GetBoneParent(b) == i then r[#r + 1] = b end end return r end
+function EntityMeta:GetBoneMatrix(b) if isHero(self) then return heroMatrix(self, b) end return H.rig_bonemat(place(self), b or 0) end
+function EntityMeta:SetBoneMatrix(b, m) if isHero(self) then return heroSetMatrix(self, b, m) end H.rig_boneput(place(self), b or 0, m) end
+function EntityMeta:GetBonePosition(b)
+    if isHero(self) then return heroPosition(self, b) end
+    local m = H.rig_bonemat(place(self), b or 0)
+    if not m then return self:GetPos(), self:GetAngles() end
+    return m:GetTranslation(), m:GetAngles()
+end
+function EntityMeta:SetBonePosition(b, p, a) local m = Matrix() m:SetTranslation(p) m:SetAngles(a) self:SetBoneMatrix(b, m) end
+local function moved(e, k, b, v) local t = rawget(e, k) or {} rawset(e, k, t) t[b] = own(v) end
+function EntityMeta:ManipulateBoneAngles(b, a) if isHero(self) then return heroAngles(self, b, a) end moved(self, "__mang", b, a) H.rig_bonemove(rid(self), b, nil, a, nil) end
+function EntityMeta:ManipulateBonePosition(b, v) if isHero(self) then return heroMove(self, b, v) end moved(self, "__mpos", b, v) H.rig_bonemove(rid(self), b, v, nil, nil) end
+function EntityMeta:ManipulateBoneScale(b, v) if isHero(self) then return end moved(self, "__mscl", b, v) H.rig_bonemove(rid(self), b, nil, nil, v) end
+function EntityMeta:GetManipulateBoneScale(b) local t = rawget(self, "__mscl") return t and t[b] and Vector(t[b]) or Vector(1, 1, 1) end
+function EntityMeta:HasBoneManipulations() return rawget(self, "__mang") ~= nil or rawget(self, "__mpos") ~= nil or rawget(self, "__mscl") ~= nil end
+function EntityMeta:SetupBones() end
+function EntityMeta:InvalidateBoneCache() end
+function EntityMeta:BoneHasFlag() return true end
+
+-- attachments: a weapon's and the player's are the muzzle's (the sandbox's); a view model's are said in the world's lens
+local gunAttach = EntityMeta.GetAttachment
+function EntityMeta:LookupAttachment(n) local k = rawget(self, "__kind") if k == "Weapon" then return 1 elseif k == "Player" or k == "NPC" then return n and 1 or 0 end return H.rig_attachn(rid(self), tostring(n)) or 0 end
+function EntityMeta:GetAttachment(i)
+    local k = rawget(self, "__kind")
+    if k == "Weapon" or k == "Player" or k == "NPC" then return gunAttach(self, i) end
+    local m = H.rig_attach(place(self), i or 1)
+    if not m then return nil end
+    local p = m:GetTranslation()
+    if self == vmEnt then p = H.vm_lens(p) end
+    return { Pos = p, Ang = m:GetAngles(), Bone = 0 }
+end
+function EntityMeta:GetAttachments() local r, id = {}, rid(self) for i = 1, H.rig_attachn(id) or 0 do r[i] = { id = i, name = H.rig_attachname(id, i) } end return r end
+
+-- drawing it
+function EntityMeta:SetNoDraw(b) rawset(self, "__nodraw", b and true or false) H.ent_look(self.__id, b and 0 or 1) end
+function EntityMeta:GetNoDraw() return rawget(self, "__nodraw") or false end
+function EntityMeta:EnableMatrix(k, m) rawset(self, "__matrix", Matrix(m)) end
+function EntityMeta:DisableMatrix() rawset(self, "__matrix", nil) end
+function EntityMeta:SetRenderOrigin(p) rawset(self, "__ro", p and Vector(p) or nil) end
+function EntityMeta:SetRenderAngles(a) rawset(self, "__ra", a and Angle(a) or nil) end
+function EntityMeta:GetRenderOrigin() local p = rawget(self, "__ro") return p and Vector(p) or self:GetPos() end
+function EntityMeta:GetRenderAngles() local a = rawget(self, "__ra") return a and Angle(a) or self:GetAngles() end
+function EntityMeta:SetRenderMode(m) rawset(self, "__rmode", m) end
+function EntityMeta:GetRenderMode() return rawget(self, "__rmode") or 0 end
+function EntityMeta:SetRenderFX(m) rawset(self, "__rfx", m) end
+function EntityMeta:GetRenderFX() return rawget(self, "__rfx") or 0 end
+function EntityMeta:DrawModel()
+    local k = rawget(self, "__kind")
+    rawset(self, "__drew", true)
+    if k == "Player" or k == "NPC" or k == "Weapon" then return end
+    if not rawget(self, "__model") then return end
+    if self == vmEnt then __vmAgain() return end
+    local id = rid(self)
+    local merge = rawget(self, "__merge")
+    if merge and IsValid(merge) then H.rig_merge(id, rid(merge)) elseif rawget(self, "__merged") then H.rig_merge(id, -1) rawset(self, "__merged", nil) end
+    local cbs = rawget(self, "__callbacks")
+    if cbs and cbs.BuildBonePositions then place(self) for _, f in pairs(cbs.BuildBonePositions) do pcall(f, self, self:GetBoneCount()) end end
+    H.rig_draw(id, self:GetRenderOrigin(), self:GetRenderAngles(), self:GetModelScale(), rawget(self, "__matrix"))
+end
+local addEffects = EntityMeta.AddEffects
+function EntityMeta:AddEffects(f)
+    rawset(self, "__ef", bit32.bor(rawget(self, "__ef") or 0, f or 0))
+    if bit32.band(f or 0, EF_BONEMERGE) ~= 0 then rawset(self, "__merge", rawget(self, "__parentE")) rawset(self, "__merged", true) end
+    if bit32.band(f or 0, EF_NODRAW) ~= 0 then self:SetNoDraw(true) end
+end
+function EntityMeta:RemoveEffects(f)
+    rawset(self, "__ef", bit32.band(rawget(self, "__ef") or 0, bit32.bnot(f or 0)))
+    if bit32.band(f or 0, EF_BONEMERGE) ~= 0 then rawset(self, "__merge", nil) end
+    if bit32.band(f or 0, EF_NODRAW) ~= 0 then self:SetNoDraw(false) end
+end
+function EntityMeta:IsEffectActive(f) return bit32.band(rawget(self, "__ef") or 0, f or 0) ~= 0 end
+local setParent = EntityMeta.SetParent
+function EntityMeta:SetParent(p, att)
+    rawset(self, "__parentE", IsValid(p) and p or nil)
+    if rawget(self, "__merge") or self:IsEffectActive(EF_BONEMERGE) then rawset(self, "__merge", IsValid(p) and p or nil) end
+    if IsValid(p) and p ~= vmEnt then setParent(self, p) else H.ent_setparent(self.__id, -1) end
+end
+function EntityMeta:GetParent() return rawget(self, "__parentE") or NULL end
+function EntityMeta:SetMoveParent(p) self:SetParent(p) end
+-- a prop, a scripted entity: who draws it: the sandbox (its model as it is) until the Lua does something to it
+local setKind = {}
+local function model(kind, m, group)
+    if m == nil or m == "" then return NULL end
+    local id = H.ent_new(kind, "csmodel")
+    local e = makeEnt(id, "Entity", kind, nil)
+    rawset(e, "__csmodel", true)
+    rawset(e, "__group", group)
+    e:SetModel(m)
+    return e
+end
+function ClientsideModel(m, group) return model("class C_BaseFlex", m, group) end
+function ents.CreateClientProp(m) return model("class C_PhysPropClientside", m or "models/error.mdl") end
+function ClientsideScene() return NULL end
+function EntityMeta:CreatedByMap() return false end
+function EntityMeta:SetInstancedMaterial() end
+
+-- ---------------------------------------------------------------------------------------------------- the view model
+local lastFace, bobTime, bobLast, vBob, lBob = nil, 0, 0, 0, 0
+local vmFov = 62
+function __vmFor(w, o)
+    if not vmEnt or ents_by_id[vmEnt.__id] ~= vmEnt then
+        local id = H.ent_new("viewmodel", "viewmodel")
+        vmEnt = makeEnt(id, "Entity", "viewmodel", nil)
+        rawset(vmEnt, "__rig", true)
+        H.vm_ent(id)
+    end
+    local m = tostring(w.ViewModel or "")
+    rawset(vmEnt, "__model", m) rawset(vmEnt, "__seql", nil) rawset(vmEnt, "__nodraw", false)
+    for _, k in ipairs({ "__subs", "__mat", "__mang", "__mpos", "__mscl", "__color", "__rate", "__owndur", "__matrix" }) do rawset(vmEnt, k, nil) end
+    H.vm_set("", false)
+    H.vm_set(m, w.UseHands and true or false)
+    rawset(vmEnt, "__useHands", w.UseHands and true or false)
+    if o then rawset(o, "__vm", vmEnt) end
+    lastFace, vBob, lBob = nil, 0, 0
+end
+local VMM = setmetatable({}, { __index = EntityMeta })
+-- (the view model's own methods, over an entity's)
+local vmMethods = {
+    GetClass = function() return "viewmodel" end,
+    GetPos = function() return rawget(vmEnt, "__pos") and Vector(rawget(vmEnt, "__pos")) or EyePos() end,
+    GetAngles = function() return rawget(vmEnt, "__ang") and Angle(rawget(vmEnt, "__ang")) or EyeAngles() end,
+    GetOwner = function() return LocalPlayer() end,
+    GetWeapon = function() local p = LocalPlayer() return p and p:GetActiveWeapon() or NULL end,
+    ViewModelIndex = function() return 0 end,
+    SetNoDraw = function(self, b) rawset(self, "__nodraw", b and true or false) end,
+    AddEffects = function(self, f) if bit32.band(f or 0, EF_NODRAW) ~= 0 then rawset(self, "__nodraw", true) end end,
+    RemoveEffects = function(self, f) if bit32.band(f or 0, EF_NODRAW) ~= 0 then rawset(self, "__nodraw", false) end end,
+    SetModel = function(self, m)
+        m = tostring(m or "")
+        if m == rawget(self, "__model") then return end
+        rawset(self, "__model", m)
+        H.vm_set(m, rawget(self, "__useHands") and true or false)
+    end,
+    SetWeaponModel = function(self, m) self:SetModel(m) end,
+    SendViewModelMatchingSequence = function(self, i)
+        local l, id = seqs(self)
+        i = tonumber(i) or 0
+        if i < 0 or not l[i + 1] then return end
+        H.rig_play(id, i, false)
+        rawset(self, "__rate", 1)
+    end,
+    SetOwner = noop, SetParent = noop, Remove = noop, DrawShadow = noop,
+}
+vmMethods.ResetSequence = function(self, i) if type(i) == "string" then i = self:LookupSequence(i) end self:SendViewModelMatchingSequence(i) end
+vmMethods.GetRenderOrigin, vmMethods.GetRenderAngles = vmMethods.GetPos, vmMethods.GetAngles
+local mt = getmetatable(NULL) -- (an entity's own fields first: the class slot holds these)
+function __vmReady() if vmEnt and not rawget(vmEnt, "__class") then rawset(vmEnt, "__class", vmMethods) end end
+local vmFor = __vmFor
+function __vmFor(w, o) vmFor(w, o) __vmReady() end
+function __holstered(w) lastFace = nil H.ply_speeds() H.ply_nocursor() end
+
+-- a weapon's animation: an activity's sequence on its view model. When its model isn't on this phone, the sandbox's
+-- own hands act it out
+local kOwnDur = { ACT_VM_RELOAD = 2, ACT_VM_RELOAD_EMPTY = 2.3, ACT_VM_DRAW = 0.7, ACT_VM_DEPLOY = 0.7, ACT_VM_HOLSTER = 0.4, ACT_VM_PRIMARYATTACK = 0.35, ACT_VM_SECONDARYATTACK = 0.45, ACT_SHOTGUN_PUMP = 0.45,
+    ACT_SHOTGUN_RELOAD_START = 0.45, ACT_SHOTGUN_RELOAD_FINISH = 0.35, ACT_VM_IDLE = 2 }
+function WeaponMeta:SendWeaponAnim(act)
+    if not vmEnt then return false end
+    self.__nw.__act = act
+    local n = __actname(act)
+    local i = EntityMeta.SelectWeightedSequence(self, act)
+    if i < 0 then
+        if #(seqs(self)) > 0 then return false end
+        local d = kOwnDur[n] or 0.4
+        self.__nw.__seqdur = d
+        rawset(vmEnt, "__owndur", d)
+        H.vm_own(n, d)
+        return true
+    end
+    vmEnt:SendViewModelMatchingSequence(i)
+    self.__nw.__seqdur = vmEnt:SequenceDuration(i)
+    return true
+end
+function WeaponMeta:GetActivity() return self.__nw.__act or ACT_VM_IDLE end
+function WeaponMeta:SetSequence(i) if type(i) == "string" then i = self:LookupSequence(i) end if vmEnt then vmEnt:SendViewModelMatchingSequence(i) end end
+WeaponMeta.ResetSequence = WeaponMeta.SetSequence
+WeaponMeta.SendViewModelMatchingSequence = WeaponMeta.SetSequence
+for _, k in ipairs({ "SelectWeightedSequence", "SelectWeightedSequenceSeeded", "LookupSequence", "GetSequenceName", "GetSequenceActivityName", "GetSequenceActivity", "GetSequenceCount", "GetSequenceList", "SequenceDuration",
+        "GetSequence", "GetCycle", "SetCycle", "SetPlaybackRate", "GetPlaybackRate", "GetOwnerViewModel" }) do WeaponMeta[k] = nil end
+function WeaponMeta:GetWeaponViewModel() return self.ViewModel or "" end
+function WeaponMeta:CallOnClient(fn, arg)
+    local f = self["__client_" .. tostring(fn)] or self[fn]
+    if type(f) ~= "function" then return end
+    local ok, e = pcallSide(true, f, self, tostring(arg or ""))
+    if not ok then H.log("[" .. tostring(self.__classname) .. ":" .. tostring(fn) .. "] " .. tostring(e)) end
+end
+function WeaponMeta:DrawModel() end
+
+-- the sequence's own events: a sound, a muzzle flash, whatever the weapon makes of it (FireAnimationEvent)
+function __gmod_vm_event(id, ev, opt, name)
+    local w = ents_by_id[id]
+    if not w or not vmEnt then return end
+    opt = tostring(opt or "")
+    local ok, done = pcallSide(true, function()
+        local f = w["__client_FireAnimationEvent"] or w.FireAnimationEvent
+        if type(f) ~= "function" then return nil end
+        local a = vmEnt:GetAttachment(1) or { Pos = EyePos(), Ang = EyeAngles() }
+        return f(w, a.Pos, a.Ang, ev, opt, vmEnt)
+    end)
+    if not ok then H.log("[" .. tostring(w.__classname) .. ":FireAnimationEvent] " .. tostring(done)) elseif done then return end
+    name = tostring(name or "")
+    if ev == 5004 or ev == 1004 or ev == 1008 or name == "AE_CL_PLAYSOUND" or name == "AE_SV_PLAYSOUND" then
+        if opt ~= "" then EntityMeta.EmitSound(w, opt) end
+    elseif ev == 5001 or ev == 5003 or ev == 5011 or ev == 5021 or ev == 5031 or ev == 21 or ev == 22 or name == "AE_MUZZLEFLASH" then H.ply_muzzle(w.__id)
+    end
+end
+
+-- where it is: Source's sway behind a turn and bob with the walk, then the weapon's own say
+local function bob(o, w, pos, ang, dt)
+    local speed, ground = H.ply_speed()
+    speed = math.Clamp(speed or 0, 0, 320)
+    if not ground then speed = 0 end
+    local MAXC = 0.45
+    bobTime = bobTime + dt * speed / 320
+    local function cyc(m) local c = (bobTime % m) / m if c < 0.5 then return math.pi * c / 0.5 end return math.pi + math.pi * (c - 0.5) / 0.5 end
+    local b = speed * 0.005
+    local k = math.min(1, dt * 10)
+    vBob = vBob + (math.Clamp(b * 0.3 + b * 0.7 * math.sin(cyc(MAXC)), -7, 4) - vBob) * k
+    lBob = lBob + (math.Clamp(b * 0.3 + b * 0.7 * math.sin(cyc(MAXC * 2)), -7, 4) - lBob) * k
+    local s = tonumber(w.BobScale) or 1
+    local f, r = axes(ang)
+    pos:Add(f * (vBob * 0.1 * s))
+    pos.z = pos.z + vBob * 0.1 * s
+    ang.r = ang.r + vBob * 0.5 * s
+    ang.p = ang.p - vBob * 0.4 * s
+    ang.y = ang.y - lBob * 0.3 * s
+    pos:Add(r * (lBob * 0.8 * s))
+end
+local function lag(w, pos, ang, dt)
+    local f = axes(ang)
+    if not lastFace then lastFace = Vector(f) end
+    if dt > 0 then
+        local d = f - lastFace
+        local len = d:Length()
+        local speed = 5
+        if len > 1.5 then speed = speed * len / 1.5 end
+        lastFace:Add(d * math.min(1, speed * dt))
+        lastFace:Normalize()
+        pos:Add(d * (-5 * (tonumber(w.SwayScale) or 1)))
+    end
+    local p = math.NormalizeAngle(ang.p)
+    local f2, r2, u2 = axes(ang)
+    pos:Add(f2 * (-p * 0.035)) pos:Add(r2 * (-p * 0.03)) pos:Add(u2 * (-p * 0.02))
+end
+local vmLast = { flip = false, fov = 54, hid = false }
+function __vmAgain() H.vm_draw(vmLast.pos, vmLast.ang, vmLast.fov, vmLast.flip, false) end
+local client = function(name, f, ...) -- (as the client, what it says of an error once)
+    local ok, a, b, c, d = pcallSide(true, f, ...)
+    if not ok then H.log("[" .. name .. "] " .. tostring(a)) return nil end
+    return a, b, c, d
+end
+function __gmod_vm_draw(id)
+    local w = ents_by_id[id]
+    if not w or not vmEnt then return end
+    __render_reset()
+    client("view model", function()
+        local o = w:GetOwner()
+        local eye, look = EyePos(), EyeAngles()
+        local pos, ang = Vector(eye), Angle(look)
+        local dt = FrameTime()
+        bob(o, w, pos, ang, dt)
+        lag(w, pos, ang, dt)
+        if type(w.GetViewModelPosition) == "function" then local p, a = call(w, "GetViewModelPosition", Vector(pos), Angle(ang)) if isvector(p) then pos = p end if isangle(a) then ang = a end end
+        if type(w.CalcViewModelView) == "function" then local p, a = call(w, "CalcViewModelView", vmEnt, Vector(eye), Angle(look), Vector(pos), Angle(ang)) if isvector(p) then pos = p end if isangle(a) then ang = a end end
+        local hp, ha = hook.Run("CalcViewModelView", w, vmEnt, Vector(eye), Angle(look), Vector(pos), Angle(ang))
+        if isvector(hp) then pos = hp end if isangle(ha) then ang = ha end
+        rawset(vmEnt, "__pos", Vector(pos)) rawset(vmEnt, "__ang", Angle(ang))
+        local fov = tonumber(w.ViewModelFOV) or 62
+        local now = H.ply_getfov() or 75
+        if now > 0 then fov = math.max(5, math.abs(fov - (75 - now))) end
+        vmLast.pos, vmLast.ang, vmLast.fov, vmLast.flip = pos, ang, fov, w.ViewModelFlip and true or false
+        local hid = rawget(vmEnt, "__nodraw") or (o and rawget(o, "__novm")) or false
+        if type(w.ShouldDrawViewModel) == "function" and call(w, "ShouldDrawViewModel") == false then hid = true end
+        H.vm_draw(pos, ang, fov, vmLast.flip, true) -- (its place and lens known first: what draws before it uses them)
+        if hook.Run("PreDrawViewModels") then hid = true end
+        if type(w.PreDrawViewModel) == "function" and call(w, "PreDrawViewModel", vmEnt, w, o) then hid = true end
+        if hook.Run("PreDrawViewModel", vmEnt, o, w) then hid = true end
+        if not hid then
+            H.vm_draw(pos, ang, fov, vmLast.flip, false)
+            if type(w.ViewModelDrawn) == "function" then call(w, "ViewModelDrawn", vmEnt) end
+        end
+        if type(w.PostDrawViewModel) == "function" then call(w, "PostDrawViewModel", vmEnt, w, o) end
+        hook.Run("PostDrawViewModel", vmEnt, o, w)
+        if not hid and rawget(vmEnt, "__useHands") then
+            if not hook.Run("PreDrawPlayerHands", NULL, vmEnt, o, w) then H.vm_hands() hook.Run("PostDrawPlayerHands", NULL, vmEnt, o, w) end
+        end
+    end)
+end
+-- the camera: the weapon's and any addon's CalcView over it (pos, ang, fov at 4:3)
+function __gmod_calcview(id, pos, ang, fov)
+    local w = ents_by_id[id]
+    if not w then return end
+    local p, a, f
+    client("CalcView", function()
+        local o = w:GetOwner()
+        if type(w.TranslateFOV) == "function" then local t = call(w, "TranslateFOV", fov) if tonumber(t) then fov = t end end
+        local v = hook.Run("CalcView", o, Vector(pos), Angle(ang), fov, 3, 28000)
+        if type(v) == "table" then p, a, f = v.origin, v.angles, v.fov end
+        if type(w.CalcView) == "function" then
+            local q, b, g = call(w, "CalcView", o, Vector(p or pos), Angle(a or ang), f or fov)
+            if isvector(q) then p = q end if isangle(b) then a = b end if tonumber(g) then f = g end
+        end
+    end)
+    return p or pos, a or ang, f or fov
+end
+
+-- ---------------------------------------------------------------------------------------------------- a frame's drawing
+local function drawEnts(world)
+    for id, e in pairs(ents_by_id) do
+        if id ~= 0 and rawget(e, "__kind") == "Entity" and e ~= vmEnt and not rawget(e, "__nodraw") then
+            local c = rawget(e, "__class")
+            local cls = rawget(e, "__classname")
+            if rawget(e, "__csmodel") then
+                local g = rawget(e, "__group")
+                if (g == RENDERGROUP_TRANSLUCENT) == world and not rawget(e, "__parentVm") then e:DrawModel() end
+            elseif c and (type(c.Draw) == "function" or type(c.DrawTranslucent) == "function") then
+                local g = c.RenderGroup
+                local t = g == RENDERGROUP_TRANSLUCENT
+                local both = g == RENDERGROUP_BOTH
+                if t == world or both then
+                    local f = world and type(c.DrawTranslucent) == "function" and c.DrawTranslucent or c.Draw
+                    if both and world and type(c.DrawTranslucent) ~= "function" then f = nil end
+                    if type(f) == "function" then
+                        if not rawget(e, "__lua") then rawset(e, "__lua", true) H.ent_look(id, 2) end
+                        rawset(e, "__drew", false)
+                        local ok, err = pcall(f, e, STUDIO_RENDER)
+                        if not ok then H.log("[" .. tostring(cls) .. ":Draw] " .. tostring(err)) if not rawget(e, "__drew") then pcall(e.DrawModel, e) end end
+                        __render_reset() render.SetBlend(1) render.SetColorModulation(1, 1, 1)
+                        if H.vr() then H.ent_look(id, rawget(e, "__drew") and 1 or 0) end
+                    end
+                end
+            elseif rawget(e, "__own") and not world then
+                -- (a prop whose colour, material or sequence the Lua set: drawn as it says)
+                if not rawget(e, "__lua") then rawset(e, "__lua", true) H.ent_look(id, 2) end
+                e:DrawModel()
+            end
+        end
+    end
+end
+local ownCross = false
+function __gmod_phase(what, id)
+    local w = id and ents_by_id[id]
+    local o = LocalPlayer()
+    __render_reset()
+    if what == "sky" then
+        client("PreDrawSkyBox", hook.Run, "PreDrawSkyBox")
+        client("PostDraw2DSkyBox", hook.Run, "PostDraw2DSkyBox")
+        client("PostDrawSkyBox", hook.Run, "PostDrawSkyBox")
+    elseif what == "solid" then
+        client("PreDrawOpaqueRenderables", hook.Run, "PreDrawOpaqueRenderables", false, false, false)
+        client("entities", drawEnts, false)
+        if o then client("PrePlayerDraw", hook.Run, "PrePlayerDraw", o, STUDIO_RENDER) client("PostPlayerDraw", hook.Run, "PostPlayerDraw", o, STUDIO_RENDER) end
+        client("PostDrawOpaqueRenderables", hook.Run, "PostDrawOpaqueRenderables", false, false, false)
+    elseif what == "world" then
+        client("PreDrawTranslucentRenderables", hook.Run, "PreDrawTranslucentRenderables", false, false, false)
+        client("entities", drawEnts, true)
+        client("effects", __drawEffects)
+        client("PostDrawTranslucentRenderables", hook.Run, "PostDrawTranslucentRenderables", false, false, false)
+        client("PreDrawEffects", hook.Run, "PreDrawEffects")
+        client("PostDrawEffects", hook.Run, "PostDrawEffects")
+    elseif what == "screen" then
+        client("RenderScreenspaceEffects", hook.Run, "RenderScreenspaceEffects")
+        client("PreDrawHUD", hook.Run, "PreDrawHUD")
+    elseif what == "hud" then
+        ownCross = false
+        surface.SetAlphaMultiplier(1)
+        client("HUDPaintBackground", hook.Run, "HUDPaintBackground")
+        if w then
+            client("DrawHUDBackground", call, w, "DrawHUDBackground")
+            client("DrawHUD", call, w, "DrawHUD")
+            ownCross = client("DoDrawCrosshair", call, w, "DoDrawCrosshair", ScrW() / 2, ScrH() / 2) and true or false
+        end
+        client("HUDPaint", hook.Run, "HUDPaint")
+        client("DrawOverlay", hook.Run, "DrawOverlay")
+        client("PostDrawHUD", hook.Run, "PostDrawHUD")
+        client("PostRender", hook.Run, "PostRender")
+        return ownCross
+    end
+end
+-- the world's fog as a hook wants it: (mode, from, to, density, r, g, b), or nothing
+function __gmod_fog()
+    if not hook.GetTable().SetupWorldFog then return nil end
+    __fog.mode = 0
+    local on = client("SetupWorldFog", hook.Run, "SetupWorldFog")
+    if not on or __fog.mode == 0 then return nil end
+    return __fog.from, __fog.to, __fog.density, __fog.r, __fog.g, __fog.b
+end
+function __frameEnd() __lightsOut() end
+function __gmod_begin() client("InitPostEntity", hook.Run, "InitPostEntity") hook.Run("PlayerInitialSpawn", LocalPlayer()) hook.Run("PlayerSpawn", LocalPlayer()) end
+
+-- ---------------------------------------------------------------------------------------------------- keys
+for i = 0, 9 do _G["KEY_" .. i] = i + 1 _G["KEY_PAD_" .. i] = 37 + i end
+for i = 0, 25 do _G["KEY_" .. string.char(65 + i)] = 11 + i end
+KEY_NONE = 0 KEY_PAD_DIVIDE = 47 KEY_PAD_MULTIPLY = 48 KEY_PAD_MINUS = 49 KEY_PAD_PLUS = 50 KEY_PAD_ENTER = 51 KEY_PAD_DECIMAL = 52 KEY_LBRACKET = 53 KEY_RBRACKET = 54 KEY_SEMICOLON = 55 KEY_APOSTROPHE = 56
+KEY_BACKQUOTE = 57 KEY_COMMA = 58 KEY_PERIOD = 59 KEY_SLASH = 60 KEY_BACKSLASH = 61 KEY_MINUS = 62 KEY_EQUAL = 63 KEY_ENTER = 64 KEY_SPACE = 65 KEY_BACKSPACE = 66 KEY_TAB = 67 KEY_CAPSLOCK = 68 KEY_NUMLOCK = 69 KEY_ESCAPE = 70
+KEY_INSERT = 72 KEY_DELETE = 73 KEY_HOME = 74 KEY_END = 75 KEY_PAGEUP = 76 KEY_PAGEDOWN = 77 KEY_LSHIFT = 79 KEY_RSHIFT = 80 KEY_LALT = 81 KEY_RALT = 82 KEY_LCONTROL = 83 KEY_RCONTROL = 84 KEY_UP = 88 KEY_LEFT = 89 KEY_DOWN = 90 KEY_RIGHT = 91
+for i = 1, 12 do _G["KEY_F" .. i] = 91 + i end
+MOUSE_LEFT = 107 MOUSE_RIGHT = 108 MOUSE_MIDDLE = 109 MOUSE_4 = 110 MOUSE_5 = 111 MOUSE_WHEEL_UP = 112 MOUSE_WHEEL_DOWN = 113 MOUSE_FIRST = 107 MOUSE_LAST = 113 BUTTON_CODE_NONE = 0 BUTTON_CODE_INVALID = -1
+local kIN = { [0] = 0 }
+local down = {}
+function input.IsKeyDown(k) return down[k] or false end
+input.IsButtonDown = input.IsKeyDown
+function input.IsMouseDown(k) local d = H.ply_keys() if k == MOUSE_LEFT then return bit32.band(d, IN_ATTACK) ~= 0 elseif k == MOUSE_RIGHT then return bit32.band(d, IN_ATTACK2) ~= 0 end return down[k] or false end
+function input.IsShiftDown() return down[KEY_LSHIFT] or bit32.band((H.ply_keys()), IN_SPEED) ~= 0 end
+function input.IsControlDown() return down[KEY_LCONTROL] or false end
+function input.WasKeyPressed(k) return false end
+input.WasMousePressed = input.WasKeyPressed
+local kBind = { ["+attack"] = "MOUSE1", ["+attack2"] = "MOUSE2", ["+reload"] = "R", ["+use"] = "E", ["+jump"] = "SPACE", ["+speed"] = "SHIFT", ["+duck"] = "CTRL", ["+walk"] = "ALT", ["+forward"] = "w", ["+back"] = "s", ["+moveleft"] = "a", ["+moveright"] = "d", ["impulse 100"] = "f", ["+zoom"] = "z", ["+menu"] = "q" }
+function input.LookupBinding(b) return kBind[tostring(b):lower()] end
+function input.LookupKeyBinding() return nil end
+function input.GetKeyName(k) for n, v in pairs(_G) do if v == k and type(n) == "string" and n:sub(1, 4) == "KEY_" then return n:sub(5) end end return "" end
+function input.GetKeyCode(n) return rawget(_G, "KEY_" .. tostring(n):upper()) or 0 end
+function input.GetCursorPos() return ScrW() / 2, ScrH() / 2 end
+function input.SetCursorPos() end
+function gui.MouseX() return ScrW() / 2 end
+function gui.MouseY() return ScrH() / 2 end
+function gui.MousePos() return ScrW() / 2, ScrH() / 2 end
+gui.GetMousePos = gui.MousePos
+function gui.ScreenToVector() return LocalPlayer():GetAimVector() end
+function gui.IsGameUIVisible() return false end
+function gui.IsConsoleVisible() return false end
+function gui.EnableScreenClicker() end
+-- (each frame, before the weapon thinks) what's pressed since, the view's turn as a mouse's
+function __keysFrame(o)
+    local now = {}
+    for k in tostring(H.keys_down() or ""):gmatch("%d+") do now[tonumber(k)] = true end
+    for k in pairs(now) do if not down[k] then down[k] = true hook.Run("PlayerButtonDown", o, k) end end
+    for k in pairs(down) do if not now[k] then down[k] = nil hook.Run("PlayerButtonUp", o, k) end end
+    local d, last = H.ply_keys()
+    if d ~= last then
+        for b = 0, 25 do
+            local k = 2 ^ b
+            local a, z = bit32.band(d, k) ~= 0, bit32.band(last, k) ~= 0
+            if a and not z then hook.Run("KeyPress", o, k) elseif z and not a then hook.Run("KeyRelease", o, k) end
+        end
+    end
+end
+-- the client's command: what an addon does to it (a wheel that takes the buttons and the mouse while it's open)
+function CMD:GetMouseX() return self.mx or 0 end
+function CMD:GetMouseY() return self.my or 0 end
+function CMD:SetMouseX(v) self.mx = v end
+function CMD:SetMouseY(v) self.my = v end
+function CMD:SetMouseWheel() end
+function CMD:SetImpulse() end
+function __command(o, cmd)
+    local was = cmd.b
+    local t = hook.GetTable()
+    if t.InputMouseApply then
+        local x, y = H.look_delta()
+        cmd.mx, cmd.my = x, y
+        if client("InputMouseApply", hook.Run, "InputMouseApply", cmd, x, y, cmd:GetViewAngles()) then H.look_undo() end
+    end
+    if t.CreateMove then client("CreateMove", hook.Run, "CreateMove", cmd) end
+    hook.Run("StartCommand", o, cmd)
+    if cmd.b ~= was then H.ply_setkeys(cmd.b) end
+end
+-- the keys a weapon's files name (each a button on the screen)
+function __gmod_weapon_keys(class)
+    local r, seen = {}, {}
+    class = tostring(class):lower()
+    local mine = __wepClasses[class] and __wepClasses[class].Folder
+    for path, ks in pairs(__keysAsked) do
+        if path:find(class, 1, true) then for k in pairs(ks) do if not seen[k] then seen[k] = true r[#r + 1] = k end end end
+    end
+    -- the folder its addon keeps the rest in (what its own file includes is asked for by it)
+    if #r == 0 then for k in pairs(__keysOfAddon(class)) do if not seen[k] then seen[k] = true r[#r + 1] = k end end end
+    table.sort(r)
+    return table.concat(r, " ")
+end
+-- (the other files of the same addon: the same root folder in the sandbox)
+function __keysOfAddon(class)
+    local root = H.root_of("lua/weapons/" .. class .. ".lua") or H.root_of("lua/weapons/" .. class .. "/shared.lua") or H.root_of("lua/weapons/" .. class .. "/init.lua")
+    local r = {}
+    if root then for path, ks in pairs(__keysAsked) do if H.root_of("lua/" .. path) == root then for k in pairs(ks) do r[k] = true end end end end
+    return r
+end
+
+-- ---------------------------------------------------------------------------------------------------- the player
+function PlayerMeta:GetViewModel(i) return (i or 0) == 0 and vmEnt or NULL end
+function PlayerMeta:GetHands() return NULL end
+function PlayerMeta:DrawViewModel(b) rawset(self, "__novm", b == false or b == nil and false) end
+function PlayerMeta:GetDrawViewModel() return not rawget(self, "__novm") end
+function PlayerMeta:ViewPunch(a) H.ply_viewpunch(self.__id, a.p, a.y, a.r) end
+function PlayerMeta:GetViewPunchAngles() return Angle(H.ply_punch()) end
+PlayerMeta.GetPunchAngle = PlayerMeta.GetViewPunchAngles
+function PlayerMeta:SetViewPunchAngles(a) H.ply_setpunch(a.p, a.y, a.r) end
+function PlayerMeta:ViewPunchReset(t) H.ply_setpunch(0, 0, 0) end
+function PlayerMeta:GetViewPunchVelocity() return Angle() end
+function PlayerMeta:SetViewPunchVelocity(a) H.ply_viewpunch(self.__id, a.p / 20, a.y / 20, a.r / 20) end
+local ammo = {}
+local function ammoKey(a) if type(a) == "number" then return game.GetAmmoName(a) or a end return tostring(a or "pistol"):lower() end
+function PlayerMeta:GetAmmoCount(a) return ammo[ammoKey(a)] or 9999 end
+function PlayerMeta:SetAmmo(n, a) ammo[ammoKey(a)] = math.max(0, tonumber(n) or 0) end
+function PlayerMeta:GiveAmmo(n, a) local k = ammoKey(a) ammo[k] = (ammo[k] or 9999) + (n or 0) return n or 0 end
+function PlayerMeta:RemoveAmmo(n, a) local k = ammoKey(a) ammo[k] = math.max(0, (ammo[k] or 9999) - (n or 0)) if ammo[k] < 200 then ammo[k] = 9999 end end
+function PlayerMeta:StripAmmo() end
+function __ammoFull() ammo = {} end
+local ammoIds, ammoNames = {}, {}
+for i, n in ipairs({ "AR2", "AR2AltFire", "Pistol", "SMG1", "357", "XBowBolt", "Buckshot", "RPG_Round", "SMG1_Grenade", "Grenade", "slam", "AlyxGun", "SniperRound", "SniperPenetratedRound", "Thumper", "Gravity", "Battery", "GaussEnergy", "CombineCannon", "AirboatGun", "StriderMinigun", "HelicopterGun" }) do ammoIds[n:lower()] = i ammoNames[i] = n:lower() end
+function game.GetAmmoID(n) n = tostring(n):lower() if n == "none" or n == "" then return -1 end if not ammoIds[n] then ammoNames[#ammoNames + 1] = n ammoIds[n] = #ammoNames end return ammoIds[n] end
+function game.GetAmmoName(i) return ammoNames[i] end
+function game.AddAmmoType(t) if type(t) == "table" and t.name then game.GetAmmoID(t.name) end end
+function WeaponMeta:GetPrimaryAmmoType() local a = self.Primary and self.Primary.Ammo return a and game.GetAmmoID(a) or -1 end
+function WeaponMeta:GetSecondaryAmmoType() local a = self.Secondary and self.Secondary.Ammo return a and game.GetAmmoID(a) or -1 end
+function WeaponMeta:Ammo1() return self:GetOwner():GetAmmoCount(self:GetPrimaryAmmoType()) end
+function WeaponMeta:Ammo2() return self:GetOwner():GetAmmoCount(self:GetSecondaryAmmoType()) end
+__weaponBase.Ammo1, __weaponBase.Ammo2 = nil, nil
+local walk, run = 200, 400
+function PlayerMeta:GetWalkSpeed() return walk end
+function PlayerMeta:GetRunSpeed() return run end
+function PlayerMeta:SetWalkSpeed(v) walk = tonumber(v) or 200 H.ply_speeds(walk, run) end
+function PlayerMeta:SetRunSpeed(v) run = tonumber(v) or 400 H.ply_speeds(walk, run) end
+function PlayerMeta:GetMaxSpeed() return run end
+function PlayerMeta:SetMaxSpeed(v) end
+function PlayerMeta:GetLaggedMovementValue() return rawget(self, "__lagged") or 1 end
+function PlayerMeta:SetLaggedMovementValue(v) rawset(self, "__lagged", v) H.ply_speeds(walk * v, run * v) end
+local holst = __holstered
+function __holstered(w) walk, run = 200, 400 holst(w) end
+function PlayerMeta:SetEyeAngles(a) H.ply_seteyeang(self.__id, a.p, a.y, a.r) end
+function PlayerMeta:LocalEyeAngles() return self:EyeAngles() end
+function EntityMeta:LocalEyeAngles() return self:EyeAngles() end
+function PlayerMeta:SetFOV(f, t) H.ply_setfov(self.__id, f or 0, t or 0) end
+function PlayerMeta:Freeze() end
+function PlayerMeta:StopMoving() end
+function EntityMeta:StopMoving() end
+function EntityMeta:StopParticles() end
+function EntityMeta:SetNextClientThink(t) rawset(self, "__nextthink", t) end
+function PlayerMeta:GetViewEntity() return self end
+function PlayerMeta:SetViewEntity() end
+function PlayerMeta:GetWeaponColor() return Vector(0.3, 1.8, 2.1) end
+function PlayerMeta:ShouldDrawLocalPlayer() return not H.fp() end
+function PlayerMeta:Crouching() return H.ply_crouch(self.__id) and true or false end
+function PlayerMeta:OnGround() return H.ent_onground(self.__id) and true or false end
+PlayerMeta.IsOnGround = PlayerMeta.OnGround
+function PlayerMeta:GetMaxArmor() return 100 end
+function PlayerMeta:Say() end
+function PlayerMeta:AnimSetGestureWeight() end
+function PlayerMeta:SetDSP() end
+function EntityMeta:SetWeaponHoldType() end
+function EntityMeta:IsUnderwater() return false end
+function EntityMeta:SetNotSolid() end
+function EntityMeta:GetTouchTrace() return { Hit = false, HitPos = self:GetPos(), HitNormal = Vector(0, 0, 1) } end
+function EntityMeta:CallOnRemove(id, f, ...) local t = rawget(self, "__gone") or {} rawset(self, "__gone", t) t[id] = { f, ... } end
+function EntityMeta:RemoveCallOnRemove(id) local t = rawget(self, "__gone") if t then t[id] = nil end end
+local remove = EntityMeta.Remove
+function EntityMeta:Remove()
+    if self == vmEnt then return end
+    local t = rawget(self, "__gone")
+    rawset(self, "__gone", nil)
+    if t then for _, f in pairs(t) do pcall(f[1], self, unpack(f, 2)) end end
+    H.rig_free(self.__id)
+    remove(self)
+end
+
+-- ---------------------------------------------------------------------------------------------------- smaller libraries
+local lists = {}
+function list.Get(n) return table.Copy(lists[n] or {}) end
+function list.GetForEdit(n) lists[n] = lists[n] or {} return lists[n] end
+function list.Set(n, k, v) list.GetForEdit(n)[k] = v end
+function list.Add(n, v) local t = list.GetForEdit(n) t[#t + 1] = v return #t end
+function list.Contains(n, v) return table.HasValue(lists[n] or {}, v) end
+function list.HasEntry(n, k) return (lists[n] or {})[k] ~= nil end
+local phrases = {}
+function language.Add(k, v) phrases[tostring(k)] = v end
+function language.GetPhrase(k) k = tostring(k) if k:sub(1, 1) == "#" then k = k:sub(2) end return phrases[k] or k end
+function Localize(s, d) return language.GetPhrase(s) or d end
+function resource.AddFile() end
+function resource.AddSingleFile() end
+function resource.AddWorkshop() end
+function killicon.Add() end
+function killicon.AddFont() end
+function killicon.AddAlias() end
+function killicon.Exists() return false end
+function killicon.GetSize() return 32, 32 end
+local grav = Vector(0, 0, -600)
+function physenv.GetGravity() return Vector(grav) end
+function physenv.SetGravity(v) grav = Vector(v) H.gravity(-v.z / 600) end
+function util.PrecacheModel(m) if type(m) == "string" then H.mdl_ask(m) end return m end
+function util.IntersectRayWithSphere(o, d, c, r) local m = o - c local b, k = m:Dot(d), m:Dot(m) - r * r local q = b * b - k if q < 0 then return nil end q = math.sqrt(q) return -b - q, -b + q end
+local globals = {}
+for _, ty in ipairs({ "Bool", "Int", "Float", "String", "Vector", "Angle", "Entity", "Var" }) do
+    for _, p in ipairs({ "", "2" }) do
+        _G["SetGlobal" .. p .. ty] = function(k, v) globals[k] = own(v) end
+        _G["GetGlobal" .. p .. ty] = function(k, d) local v = globals[k] if v == nil then if d ~= nil then return d end return ty == "Bool" and false or (ty == "Int" or ty == "Float") and 0 or ty == "String" and "" or ty == "Vector" and Vector() or ty == "Angle" and Angle() or ty == "Entity" and NULL or nil end return v end
+    end
+end
+-- panels: nothing of a window is shown; one takes any call and gives itself
+local PANEL = {}
+PANEL.__index = function(t, k)
+    local v = rawget(PANEL, k)
+    if v ~= nil then return v end
+    if type(k) == "string" and k:match("^%u") then return function() return t end end
+    return nil
+end
+function PANEL:IsValid() return true end
+function PANEL:IsVisible() return false end
+function PANEL:GetWide() return 0 end
+function PANEL:GetTall() return 0 end
+function PANEL:GetSize() return 0, 0 end
+function PANEL:GetPos() return 0, 0 end
+function PANEL:GetValue() return "" end
+function PANEL:GetChildren() return {} end
+function vgui.Create() return setmetatable({}, PANEL) end
+function vgui.CreateFromTable() return vgui.Create() end
+function vgui.Register(n, t) return t end
+function vgui.GetWorldPanel() return vgui.Create() end
+function vgui.GetHoveredPanel() return nil end
+function vgui.CursorVisible() return false end
+function vgui.GetKeyboardFocus() return nil end
+function GetHUDPanel() return vgui.Create() end
+
+-- files: an addon's as they are (its bytes, one a letter)
+function file.Exists(p, where) p = tostring(p):gsub("\\", "/"):lower() return H.file_exists(p, where or "GAME") or H.file_bin(p, where or "GAME", true) and true or false end
+function file.Read(p, where) p = tostring(p):gsub("\\", "/"):lower() if where == "DATA" then return nil end return H.file_read(p, where or "GAME") or H.file_bin(p, where or "GAME") end
+local FM = { __name = "File" }
+FM.__index = FM
+function file.Open(p, mode, where)
+    if tostring(mode):find("[wa]") then return nil end
+    local s = H.file_bin(tostring(p):gsub("\\", "/"):lower(), where or "GAME")
+    return s and setmetatable({ s = s, at = 0 }, FM) or nil
+end
+function FM:Read(n) local r = self.s:sub(self.at + 1, self.at + (n or #self.s)) self.at = math.min(#self.s, self.at + #r) return r end
+function FM:ReadByte() local b = self.s:byte(self.at + 1) self.at = self.at + 1 return b end
+local function num(self, n) local v = 0 for i = 0, n - 1 do v = v + (self.s:byte(self.at + 1 + i) or 0) * 256 ^ i end self.at = self.at + n return v end
+function FM:ReadUShort() return num(self, 2) end
+function FM:ReadShort() local v = num(self, 2) return v >= 32768 and v - 65536 or v end
+function FM:ReadULong() return num(self, 4) end
+function FM:ReadLong() local v = num(self, 4) return v >= 2147483648 and v - 4294967296 or v end
+function FM:ReadBool() return num(self, 1) ~= 0 end
+function FM:ReadFloat() local v = num(self, 4) if v == 0 then return 0 end local s = v >= 2147483648 and -1 or 1 v = v % 2147483648 local e = math.floor(v / 8388608) local m = v % 8388608 if e == 0 then return s * m * 2 ^ -149 end return s * (1 + m / 8388608) * 2 ^ (e - 127) end
+function FM:ReadLine() if self.at >= #self.s then return nil end local e = self.s:find("\n", self.at + 1, true) or #self.s local r = self.s:sub(self.at + 1, e) self.at = e return r end
+function FM:Seek(n) self.at = math.Clamp(n, 0, #self.s) end
+function FM:Skip(n) self:Seek(self.at + n) end
+function FM:Tell() return self.at end
+function FM:Size() return #self.s end
+function FM:EndOfFile() return self.at >= #self.s end
+function FM:Close() end
+function FM:Flush() end
+
+-- a sound file as a channel (sound.PlayFile: music that's turned up and down)
+local CH = { __name = "IGModAudioChannel" }
+CH.__index = CH
+GMOD_CHANNEL_STOPPED = 0 GMOD_CHANNEL_PLAYING = 1 GMOD_CHANNEL_PAUSED = 2 GMOD_CHANNEL_STALLED = 3
+local waiting = {}
+function sound.PlayFile(p, flags, cb)
+    p = tostring(p):gsub("\\", "/"):lower()
+    local id = H.chan_make(p)
+    waiting[#waiting + 1] = { id = id, cb = cb, play = not tostring(flags or ""):find("noplay"), name = p }
+end
+function sound.PlayURL(u, f, cb) if cb then cb(nil, 2, "BASS_ERROR_NONET") end end
+local function channels()
+    if #waiting == 0 then return end
+    local l = waiting
+    waiting = {}
+    for _, c in ipairs(l) do
+        local st, len = H.chan_state(c.id)
+        if st == 0 then waiting[#waiting + 1] = c
+        else
+            local ch = st == 1 and setmetatable({ id = c.id, len = len or 0, vol = 1, rate = 1, name = c.name }, CH) or nil
+            if ch and c.play then ch:Play() end
+            if c.cb then client("PlayFile", c.cb, ch, ch and 0 or 2, ch and "" or "BASS_ERROR_FILEOPEN") end
+        end
+    end
+end
+function CH:IsValid() return self.id ~= nil end
+function CH:Play() if self.id then H.chan_set(self.id, "play") self.st = 1 end end
+function CH:Pause() if self.id then H.chan_set(self.id, "pause") self.st = 2 end end
+function CH:Stop() if self.id then H.chan_set(self.id, "free") self.id = nil self.st = 0 end end
+function CH:SetVolume(v) self.vol = v if self.id then H.chan_set(self.id, "vol", v) end end
+function CH:GetVolume() return self.vol end
+function CH:SetPlaybackRate(v) self.rate = v if self.id then H.chan_set(self.id, "rate", v) end end
+function CH:GetPlaybackRate() return self.rate end
+function CH:EnableLooping(b) if self.id then H.chan_set(self.id, "loop", b and 1 or 0) end end
+function CH:SetTime(t) if self.id then H.chan_set(self.id, "time", t) end end
+function CH:GetTime() return self.id and H.chan_set(self.id, "at") or 0 end
+function CH:GetLength() return self.len end
+function CH:GetState() return self.st or 0 end
+function CH:GetFileName() return self.name end
+function CH:SetPos() end
+function CH:Set3DFadeDistance() end
+function CH:SetPan() end
+function CH:FFT() return 0 end
+function CH:GetLevel() return 0, 0 end
+local frameEnd = __frameEnd
+function __frameEnd() channels() frameEnd() end
+
+-- JSON
+local function jstr(s) return '"' .. s:gsub('[%c"\\]', function(c) local m = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" } return m[c] or string.format("\\u%04x", c:byte()) end) .. '"' end
+local function enc(v, d)
+    local t = type(v)
+    if t == "table" and d < 32 then
+        local n = 0
+        for _ in pairs(v) do n = n + 1 end
+        local r = {}
+        if n > 0 and #v == n then for i = 1, n do r[i] = enc(v[i], d + 1) end return "[" .. table.concat(r, ",") .. "]" end
+        for k, x in pairs(v) do if type(x) ~= "function" then r[#r + 1] = jstr(tostring(k)) .. ":" .. enc(x, d + 1) end end
+        return "{" .. table.concat(r, ",") .. "}"
+    elseif t == "string" then return jstr(v)
+    elseif t == "number" then if v ~= v or v == math.huge or v == -math.huge then return "0" end return tostring(v)
+    elseif t == "boolean" then return tostring(v)
+    elseif isvector(v) then return jstr("[" .. v.x .. " " .. v.y .. " " .. v.z .. "]")
+    elseif isangle(v) then return jstr("{" .. v.p .. " " .. v.y .. " " .. v.r .. "}") end
+    return "null"
+end
+function util.TableToJSON(t) return enc(t or {}, 0) end
+function util.JSONToTable(s)
+    if type(s) ~= "string" then return nil end
+    local i = 1
+    local val
+    local function ws() local _, e = s:find("^%s*", i) i = e + 1 end
+    local function str()
+        local r = {}
+        i = i + 1
+        while true do
+            local c = s:sub(i, i)
+            if c == "" then error("json") elseif c == '"' then i = i + 1 return table.concat(r)
+            elseif c == "\\" then
+                local n = s:sub(i + 1, i + 1)
+                if n == "u" then r[#r + 1] = string.char(math.min(255, tonumber(s:sub(i + 2, i + 5), 16) or 63)) i = i + 6
+                else r[#r + 1] = ({ n = "\n", t = "\t", r = "\r", b = "\b", f = "\f" })[n] or n i = i + 2 end
+            else local a = s:match('^[^"\\]+', i) r[#r + 1] = a i = i + #a end
+        end
+    end
+    function val()
+        ws()
+        local c = s:sub(i, i)
+        if c == "{" then
+            local t = {}
+            i = i + 1 ws()
+            if s:sub(i, i) == "}" then i = i + 1 return t end
+            while true do ws() local k = str() ws() i = i + 1 t[tonumber(k) or k] = val() ws() c = s:sub(i, i) i = i + 1 if c == "}" then return t elseif c ~= "," then error("json") end end
+        elseif c == "[" then
+            local t = {}
+            i = i + 1 ws()
+            if s:sub(i, i) == "]" then i = i + 1 return t end
+            while true do t[#t + 1] = val() ws() c = s:sub(i, i) i = i + 1 if c == "]" then return t elseif c ~= "," then error("json") end end
+        elseif c == '"' then
+            local v = str()
+            if v:find("^%[[%-%d%.e]+ [%-%d%.e]+ [%-%d%.e]+%]$") then return Vector(v:sub(2, -2)) end
+            return v
+        end
+        for w, v in pairs({ ["true"] = true, ["false"] = false }) do if s:sub(i, i + #w - 1) == w then i = i + #w return v end end
+        if s:sub(i, i + 3) == "null" then i = i + 4 return nil end
+        local n = s:match("^[%-%+%d%.eE]+", i)
+        if not n then error("json") end
+        i = i + #n
+        return tonumber(n)
+    end
+    local ok, r = pcall(val)
+    return ok and r or nil
+end

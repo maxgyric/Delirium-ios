@@ -115,13 +115,42 @@ fn to_rgba(f: u32, d: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
                 out[i * 4..i * 4 + 3].copy_from_slice(&c);
             }
         }
+        24 => return px(8, &|p| {
+            let h = |i: usize| (half(u16::from_le_bytes([p[i], p[i + 1]])).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
+            [h(0), h(2), h(4), (half(u16::from_le_bytes([p[6], p[7]])).clamp(0.0, 1.0) * 255.0) as u8]
+        }),
+        25 => return px(8, &|p| [p[1], p[3], p[5], p[7]]),
+        22 => return px(2, &|p| [p[0], p[1], 255, 255]),
+        19 => return px(2, &|p| [(p[1] & 15) * 17, (p[0] >> 4) * 17, (p[0] & 15) * 17, (p[1] >> 4) * 17]), // BGRA4444
+        21 => return px(2, &|p| { // BGRA5551
+            let c = u16::from_le_bytes([p[0], p[1]]);
+            let e = |v: u16| ((v << 3) | (v >> 2)) as u8;
+            [e((c >> 10) & 31), e((c >> 5) & 31), e(c & 31), if c >> 15 != 0 { 255 } else { 0 }]
+        }),
         _ => return None,
     }
     Some(out)
 }
 
+fn half(h: u16) -> f32 {
+    let s = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let e = ((h >> 10) & 0x1f) as i32;
+    let m = (h & 0x3ff) as f32;
+    s * match e { 0 => m * 2f32.powi(-24), 31 => 65504.0, _ => (1.0 + m / 1024.0) * 2f32.powi(e - 15) }
+}
+
 /// The picture: (width, height, RGBA), the largest mip whose sides are at most `max_side`
-pub fn decode(v: &[u8], max_side: usize) -> Result<(usize, usize, Vec<u8>), String> {
+pub fn decode(v: &[u8], max_side: usize) -> Result<(usize, usize, Vec<u8>), String> { decode_frame(v, max_side, 0) }
+
+/// What it says of itself: [width, height, frames, flags]
+pub fn info(v: &[u8]) -> Result<[i32; 4], String> {
+    if v.get(0..4) != Some(b"VTF\0") || v.len() < 64 { return Err("not a .vtf".into()); }
+    let u16_at = |at: usize| u16::from_le_bytes([v[at], v[at + 1]]) as i32;
+    Ok([u16_at(16), u16_at(18), u16_at(24).max(1), i32::from_le_bytes(v[20..24].try_into().unwrap())])
+}
+
+/// One frame of an animated texture ($frame)
+pub fn decode_frame(v: &[u8], max_side: usize, frame: usize) -> Result<(usize, usize, Vec<u8>), String> {
     let u16_at = |at: usize| v.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or("vtf: short");
     let u32_at = |at: usize| v.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or("vtf: short");
     if v.get(0..4) != Some(b"VTF\0") { return Err("not a .vtf".into()); }
@@ -157,6 +186,7 @@ pub fn decode(v: &[u8], max_side: usize) -> Result<(usize, usize, Vec<u8>), Stri
     }
     let (mw, mh) = ((w >> k).max(1), (h >> k).max(1));
     let len = size_of(format, mw, mh).ok_or(format!("vtf format {format} isn't read"))?;
+    at += len * faces * depth * (frame % frames); // (a mip's frames one after another, each its faces and slices)
     let d = v.get(at..at + len).ok_or("vtf: picture past the end")?;
     let rgba = to_rgba(format, d, mw, mh).ok_or(format!("vtf format {format} isn't read"))?;
     Ok((mw, mh, rgba))

@@ -30,7 +30,7 @@ public sealed class GmodLua
 
     static bool platformSet;
 
-    public GmodLua(string library)
+    public GmodLua()
     {
         if (!platformSet)
         {
@@ -71,7 +71,7 @@ public sealed class GmodLua
             return DynValue.NewCallback((c2, a2) => DynValue.Nil, k);
         });
         H.MetaTable = mt;
-        Run(library, "gmod.lua");
+        GmodMath.Install(Lua); // (Vector, Angle, VMatrix: before the library, which Run runs once the sandbox's functions are in)
     }
 
     DynValue Strings(List<string> list)
@@ -114,7 +114,7 @@ public sealed class GmodLua
         if (!Directory.Exists(root) || Roots.Contains(root)) return;
         Roots.Add(root);
         int cut = root.TrimEnd('/', '\\').Length + 1;
-        foreach (string top in new[] { "lua", "sound", "materials", "particles", "resource", "scripts" })
+        foreach (string top in new[] { "lua", "sound", "materials", "particles", "resource", "scripts", "data_static" })
         {
             string d = FindDir(root, top);
             if (d == null) continue;
@@ -167,6 +167,14 @@ public sealed class GmodLua
     {
         files.TryGetValue(Norm(path, where), out string f);
         return f;
+    }
+
+    /// The addon's folder a file is from, or null.
+    public string RootOf(string path)
+    {
+        string f = Find(path);
+        if (f != null) foreach (string r in Roots) if (f.StartsWith(r, StringComparison.Ordinal)) return r;
+        return null;
     }
 
     bool IsDir(string path, string where)

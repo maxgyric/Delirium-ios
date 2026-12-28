@@ -106,6 +106,22 @@ impl Gma {
         Some(b)
     }
 
+    /// A file's first `n` bytes
+    pub fn head(&self, path: &str, n: usize) -> Option<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let &(at, len) = self.files.get(path)?;
+        let len = len.min(n);
+        if let Some(d) = &self.data { return d.get(at..at + len).map(|b| b.to_vec()); }
+        let mut f = std::fs::File::open(self.file.as_ref()?).ok()?;
+        f.seek(SeekFrom::Start(at as u64)).ok()?;
+        let mut b = vec![0u8; len];
+        f.read_exact(&mut b).ok()?;
+        Some(b)
+    }
+
+    /// The addon's own bytes when it was packed (None: it's read from its file as it is)
+    pub fn unpacked(&self) -> Option<&[u8]> { self.data.as_deref() }
+
     /// Its maps (maps/*.bsp)
     pub fn maps(&self) -> Vec<String> {
         self.order.iter().filter(|p| p.starts_with("maps/") && p.ends_with(".bsp")).cloned().collect()

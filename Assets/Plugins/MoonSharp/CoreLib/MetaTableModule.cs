@@ -1,4 +1,4 @@
-﻿// Disable warnings about XML documentation
+// Disable warnings about XML documentation
 #pragma warning disable 1591
 
 
@@ -53,6 +53,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			{
 				meta = obj.Table.MetaTable;
 			}
+			if (obj.Type == DataType.UserData && obj.UserData.Descriptor is IGmodType) meta = ((IGmodType)obj.UserData.Descriptor).Meta;
 
 			if (meta == null)
 				return DynValue.Nil;

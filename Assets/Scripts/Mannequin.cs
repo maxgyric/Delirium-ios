@@ -238,6 +238,15 @@ public partial class Mannequin : MonoBehaviour
         return i >= 0 ? Bones[i] : null;
     }
 
+    /// Where a skin's vertices are in his own space (at the origin, facing +Z) as it was bound: its mesh's matrix there.
+    public Matrix4x4 SkinRest(SkinnedMeshRenderer smr)
+    {
+        Vector3 k = smr.transform.lossyScale, r = transform.lossyScale;
+        var scale = new Vector3(k.x / Mathf.Max(1e-6f, r.x), k.y / Mathf.Max(1e-6f, r.y), k.z / Mathf.Max(1e-6f, r.z));
+        if (refPose != null && refPose.TryGetValue(smr.transform, out var at)) return Matrix4x4.TRS(at.Key, at.Value, scale);
+        return Matrix4x4.TRS(smr.transform.localPosition, smr.transform.localRotation, scale);
+    }
+
     /// A cut-off limb isn't drawn: its bone (and all under it) shrunk to nothing.
     public void Hide(string bone)
     {
